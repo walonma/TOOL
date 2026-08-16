@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>即時電影中文配音</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --line:#262d38;
+    --fg:#e8edf4; --dim:#8b98a9; --accent:#4da3ff;
+    --ok:#3fb950; --warn:#e3b341; --err:#f85149;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+
+  header{
+    flex:0 0 auto; display:flex; align-items:center; gap:12px;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel);
+  }
+  header h1{font-size:15px; margin:0; font-weight:600; letter-spacing:.5px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#4b5563;flex:0 0 auto}
+  .dot.on{background:var(--ok); box-shadow:0 0 8px var(--ok)}
+  .dot.busy{background:var(--warn)}
+  .dot.err{background:var(--err)}
+  .spacer{flex:1}
+  button{
+    font:inherit; font-size:14px; color:var(--fg); background:#21262d;
+    border:1px solid var(--line); border-radius:8px; padding:8px 14px; cursor:pointer;
+  }
+  button:hover:not(:disabled){background:#2d333b}
+  button:disabled{opacity:.45; cursor:not-allowed}
+  button.primary{background:var(--accent); border-color:var(--accent); color:#07121f; font-weight:700}
+  button.primary.stop{background:var(--err); border-color:var(--err); color:#fff}
+
+  main{flex:1 1 auto; display:flex; flex-direction:column; justify-content:center;
+       padding:24px 32px; min-height:0; gap:18px}
+
+  #history{display:flex; flex-direction:column; gap:10px; opacity:.42}
+  .hline{display:flex; gap:10px; align-items:baseline; font-size:clamp(15px,2.1vw,24px)}
+
+  #current{display:flex; flex-direction:column; gap:14px; min-height:0}
+  #speaker{
+    align-self:flex-start; font-size:clamp(14px,1.6vw,19px); font-weight:700;
+    padding:4px 14px; border-radius:999px; background:#21262d; border:1px solid var(--line);
+  }
+  #zh{
+    font-size:clamp(30px,6.2vw,76px); line-height:1.25; font-weight:800;
+    letter-spacing:1px; word-break:break-word; min-height:1.25em;
+  }
+  #en{font-size:clamp(14px,1.7vw,22px); color:var(--dim); line-height:1.4; word-break:break-word}
+  #interim{font-size:clamp(13px,1.5vw,19px); color:#5c6675; font-style:italic; min-height:1.4em}
+
+  #hint{
+    text-align:center; color:var(--dim); font-size:16px; line-height:1.9;
+    max-width:640px; margin:0 auto;
+  }
+  #hint b{color:var(--fg)}
+
+  footer{
+    flex:0 0 auto; display:flex; gap:18px; align-items:center; flex-wrap:wrap;
+    padding:8px 16px; border-top:1px solid var(--line); background:var(--panel);
+    font-size:12px; color:var(--dim);
+  }
+  footer .pill{padding:2px 8px; border:1px solid var(--line); border-radius:6px}
+
+  /* settings */
+  #cover{position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; z-index:10}
+  #cover.show{display:block}
+  #settings{
+    position:fixed; top:0; right:0; bottom:0; width:min(430px,100%);
+    background:var(--panel); border-left:1px solid var(--line);
+    transform:translateX(100%); transition:transform .18s ease; z-index:11;
+    display:flex; flex-direction:column;
+  }
+  #settings.show{transform:none}
+  #settings .head{padding:14px 18px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:10px; font-weight:600}
+  #settings .body{flex:1; overflow:auto; padding:18px; display:flex; flex-direction:column; gap:18px}
+  .field{display:flex; flex-direction:column; gap:6px}
+  .field label{font-size:13px; color:var(--dim)}
+  .field small{font-size:11.5px; color:#6b7684; line-height:1.6}
+  input[type=text],input[type=password],select{
+    font:inherit; font-size:14px; color:var(--fg); background:#0d1117;
+    border:1px solid var(--line); border-radius:8px; padding:9px 11px; width:100%;
+  }
+  input[type=range]{width:100%}
+  .row{display:flex; align-items:center; gap:10px}
+  .row input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+  .row label{font-size:14px; color:var(--fg)}
+  .divider{height:1px; background:var(--line)}
+  #speakerList{display:flex; flex-direction:column; gap:8px}
+  .spk{display:flex; align-items:center; gap:8px; font-size:13px}
+  .swatch{width:12px;height:12px;border-radius:3px;flex:0 0 auto}
+  .spk select{flex:1; padding:6px 8px; font-size:13px}
+  #warn{
+    background:#2a1f0a; border:1px solid #5c4415; color:#e3b341;
+    padding:10px 12px; border-radius:8px; font-size:12px; line-height:1.7;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>即時電影中文配音</h1>
+  <span class="spacer"></span>
+  <button id="btnStart" class="primary">▶ 開始</button>
+  <button id="btnSettings">⚙ 設定</button>
+</header>
+
+<main>
+  <div id="hint">
+    先按 <b>⚙ 設定</b> 填入 Anthropic API Key，然後按 <b>▶ 開始</b>。<br>
+    把電影播出來，讓電腦的麥克風聽得到英文對白。<br>
+    <b>建議中文配音戴耳機聽</b>，效果最好。
+  </div>
+
+  <div id="history"></div>
+
+  <div id="current" style="display:none">
+    <div id="speaker">角色 1</div>
+    <div id="zh"></div>
+    <div id="en"></div>
+    <div id="interim"></div>
+  </div>
+</main>
+
+<footer>
+  <span class="pill" id="statMode">未啟動</span>
+  <span class="pill" id="statQueue">佇列 0</span>
+  <span class="pill" id="statLatency">延遲 –</span>
+  <span class="pill" id="statSpeakers">角色 0</span>
+  <span class="spacer"></span>
+  <span id="statMsg"></span>
+</footer>
+
+<div id="cover"></div>
+<aside id="settings">
+  <div class="head">⚙ 設定 <span class="spacer"></span><button id="btnCloseSettings">關閉</button></div>
+  <div class="body">
+    <div id="warn">
+      API Key 只存在這台電腦的瀏覽器裡（localStorage），不會上傳到別處。<br>
+      但這個 HTML 檔如果分享給別人，請確認對方會用自己的 Key —— <b>不要把 Key 寫進檔案裡分享出去</b>。
+    </div>
+
+    <div class="field">
+      <label for="apiKey">Anthropic API Key</label>
+      <input type="password" id="apiKey" placeholder="sk-ant-...">
+      <small>到 console.anthropic.com 申請。翻譯每句話大約幾百個 token。</small>
+    </div>
+
+    <div class="field">
+      <label for="model">翻譯模型</label>
+      <select id="model">
+        <option value="claude-opus-5">Claude Opus 5 —— 翻得最好（預設）</option>
+        <option value="claude-sonnet-5">Claude Sonnet 5 —— 快、品質好</option>
+        <option value="claude-haiku-4-5">Claude Haiku 4.5 —— 最快最便宜</option>
+      </select>
+      <small>追不上電影的話，改成 Haiku 4.5 延遲最低。</small>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <label for="style">翻譯口吻</label>
+      <select id="style">
+        <option value="kid">小學生口語（預設）</option>
+        <option value="plain">一般口語</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>唸出速度 <span id="rateVal">1.15</span>×</label>
+      <input type="range" id="rate" min="0.8" max="2" step="0.05" value="1.15">
+      <small>電影對白很密的時候，調快一點比較跟得上。</small>
+    </div>
+
+    <div class="row">
+      <input type="checkbox" id="pauseWhileSpeaking" checked>
+      <label for="pauseWhileSpeaking">唸中文時暫停聆聽（防止聽到自己）</label>
+    </div>
+    <small style="color:#6b7684; margin-top:-10px">
+      如果中文用耳機聽、電影用喇叭放，可以把這個關掉，就不會漏掉對白。
+    </small>
+
+    <div class="field">
+      <label>最多落後 <span id="lagVal">4</span> 句就跳過舊的</label>
+      <input type="range" id="maxLag" min="1" max="10" step="1" value="4">
+      <small>寧可漏掉幾句，也不要越落越遠。</small>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <label>最多分辨幾個角色 <span id="maxSpkVal">4</span> 個</label>
+      <input type="range" id="maxSpeakers" min="1" max="6" step="1" value="4">
+      <small>用聲音高低自動分群。同性別、音高接近的角色可能會被當成同一個人。</small>
+    </div>
+
+    <div class="field">
+      <label>角色配音</label>
+      <div id="speakerList"><small style="color:#6b7684">開始之後，聽到不同的人就會出現在這裡。</small></div>
+    </div>
+
+    <button id="btnResetSpeakers">重設角色分辨</button>
+  </div>
+</aside>
+
+<script>
+"use strict";
+
+/* ============================================================
+   設定
+   ============================================================ */
+const DEFAULTS = {
+  apiKey: "", model: "claude-opus-5", style: "kid",
+  rate: 1.15, pauseWhileSpeaking: true, maxLag: 4, maxSpeakers: 4,
+};
+const LS_KEY = "movie-dub-settings-v1";
+
+function loadSettings(){
+  try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(LS_KEY) || "{}")); }
+  catch { return Object.assign({}, DEFAULTS); }
+}
+function saveSettings(){ localStorage.setItem(LS_KEY, JSON.stringify(S)); }
+const S = loadSettings();
+
+/* ============================================================
+   DOM
+   ============================================================ */
+const $ = id => document.getElementById(id);
+const el = {
+  dot:$("dot"), btnStart:$("btnStart"), btnSettings:$("btnSettings"),
+  hint:$("hint"), history:$("history"), current:$("current"),
+  speaker:$("speaker"), zh:$("zh"), en:$("en"), interim:$("interim"),
+  statMode:$("statMode"), statQueue:$("statQueue"), statLatency:$("statLatency"),
+  statSpeakers:$("statSpeakers"), statMsg:$("statMsg"),
+  cover:$("cover"), settings:$("settings"), btnCloseSettings:$("btnCloseSettings"),
+  apiKey:$("apiKey"), model:$("model"), style:$("style"),
+  rate:$("rate"), rateVal:$("rateVal"),
+  pauseWhileSpeaking:$("pauseWhileSpeaking"),
+  maxLag:$("maxLag"), lagVal:$("lagVal"),
+  maxSpeakers:$("maxSpeakers"), maxSpkVal:$("maxSpkVal"),
+  speakerList:$("speakerList"), btnResetSpeakers:$("btnResetSpeakers"),
+};
+
+function setStatus(kind, msg){
+  el.dot.className = "dot" + (kind ? " " + kind : "");
+  if (msg !== undefined) el.statMsg.textContent = msg;
+}
+
+/* ============================================================
+   音高追蹤 + 語音活動偵測（用來分辨說話者）
+   ------------------------------------------------------------
+   Web Speech API 只給文字，不給聲音特徵，所以我們自己再開一條
+   麥克風串流，逐幀算基頻 (F0) 與音量，切出「一段話」的時間範圍。
+   ============================================================ */
+class PitchTracker {
+  constructor(){
+    this.stream = null; this.ctx = null; this.analyser = null;
+    this.timer = null; this.buf = null;
+    this.frames = [];            // {t, f0, rms} 最近 30 秒
+    this.segments = [];          // {start, end, frames[]} 最近 20 段
+    this.open = null;            // 目前正在進行的語音段
+    this.decim = 4;              // 降取樣倍率，降低自相關成本
+  }
+
+  async start(){
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio:{ echoCancellation:true, noiseSuppression:false, autoGainControl:true }
+    });
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (this.ctx.state === "suspended") await this.ctx.resume();
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0;
+    src.connect(this.analyser);
+    this.buf = new Float32Array(this.analyser.fftSize);
+    this.timer = setInterval(() => this.tick(), 40);
+  }
+
+  stop(){
+    clearInterval(this.timer); this.timer = null;
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    if (this.ctx) this.ctx.close().catch(()=>{});
+    this.stream = this.ctx = this.analyser = null;
+    this.frames = []; this.segments = []; this.open = null;
+  }
+
+  tick(){
+    if (!this.analyser) return;
+    this.analyser.getFloatTimeDomainData(this.buf);
+    const sr = this.ctx.sampleRate;
+    const { f0, rms } = detectPitch(this.buf, sr, this.decim);
+    const t = performance.now();
+    const frame = { t, f0, rms };
+    this.frames.push(frame);
+    while (this.frames.length && t - this.frames[0].t > 30000) this.frames.shift();
+
+    // 簡易 VAD：音量門檻 + 350ms 尾巴
+    const VOICE_RMS = 0.010, HANG = 350;
+    if (rms > VOICE_RMS){
+      if (!this.open) this.open = { start:t, end:t, frames:[] };
+      this.open.end = t;
+      this.open.frames.push(frame);
+    } else if (this.open && t - this.open.end > HANG){
+      if (this.open.end - this.open.start > 180) this.pushSegment(this.open);
+      this.open = null;
+    }
+  }
+
+  pushSegment(seg){
+    this.segments.push(seg);
+    while (this.segments.length > 20) this.segments.shift();
+  }
+
+  /** 取出最貼近「剛剛講完那句」的語音段特徵 */
+  featuresForRecentUtterance(){
+    const now = performance.now();
+    // 辨識結果通常比實際講完晚 300~900ms，往回找最近結束的段落
+    let seg = null;
+    for (let i = this.segments.length - 1; i >= 0; i--){
+      if (now - this.segments[i].end < 6000){ seg = this.segments[i]; break; }
+    }
+    // 還在講（一句很長）就用目前開著的段
+    if (this.open && this.open.frames.length > 6){
+      if (!seg || this.open.start > seg.end) seg = this.open;
+    }
+    if (!seg) return null;
+
+    const voiced = seg.frames.filter(f => f.f0 > 0);
+    if (voiced.length < 5) return null;
+    const f0s = voiced.map(f => f.f0).sort((a,b) => a-b);
+    const median = f0s[Math.floor(f0s.length/2)];
+    const p20 = f0s[Math.floor(f0s.length*0.2)];
+    const p80 = f0s[Math.floor(f0s.length*0.8)];
+    return { medianF0: median, spread: Math.max(1, p80 - p20), n: voiced.length };
+  }
+}
+
+/** 自相關法基頻偵測（先降取樣以控制運算量） */
+function detectPitch(buf, sampleRate, decim){
+  let rms = 0;
+  for (let i = 0; i < buf.length; i++) rms += buf[i]*buf[i];
+  rms = Math.sqrt(rms / buf.length);
+  if (rms < 0.008) return { f0:0, rms };
+
+  const n = Math.floor(buf.length / decim);
+  const sr = sampleRate / decim;
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++){
+    let s = 0;
+    for (let k = 0; k < decim; k++) s += buf[i*decim + k];
+    x[i] = s / decim;
+  }
+  // 去直流
+  let mean = 0; for (let i = 0; i < n; i++) mean += x[i];
+  mean /= n; for (let i = 0; i < n; i++) x[i] -= mean;
+
+  const minLag = Math.max(2, Math.floor(sr / 400));   // 400 Hz 上限
+  const maxLag = Math.min(n - 2, Math.floor(sr / 70)); // 70 Hz 下限
+  if (maxLag <= minLag) return { f0:0, rms };
+
+  let e0 = 0; for (let i = 0; i < n; i++) e0 += x[i]*x[i];
+  if (e0 <= 0) return { f0:0, rms };
+
+  let best = -1, bestLag = -1;
+  for (let lag = minLag; lag <= maxLag; lag++){
+    let c = 0, e = 0;
+    const lim = n - lag;
+    for (let i = 0; i < lim; i++){ c += x[i]*x[i+lag]; e += x[i+lag]*x[i+lag]; }
+    const norm = c / Math.sqrt(e0 * e + 1e-12);
+    if (norm > best){ best = norm; bestLag = lag; }
+  }
+  if (best < 0.35 || bestLag < 0) return { f0:0, rms };
+  const f0 = sr / bestLag;
+  if (f0 < 70 || f0 > 400) return { f0:0, rms };
+  return { f0, rms };
+}
+
+/* ============================================================
+   說話者分群（線上、以音高為特徵）
+   ============================================================ */
+const SPEAKER_COLORS = ["#4da3ff","#f0883e","#a371f7","#3fb950","#f778ba","#e3b341"];
+
+class Diarizer {
+  constructor(){ this.centroids = []; }   // {f0, count}
+  reset(){ this.centroids = []; }
+
+  /** 回傳角色索引；沒有可用特徵時回 0 */
+  assign(feat, maxSpeakers){
+    if (!feat) return this.centroids.length ? 0 : this.ensureDefault();
+    const f0 = feat.medianF0;
+    const TH = 2.2;  // 半音距離門檻：超過就算不同人
+
+    let bestIdx = -1, bestDist = Infinity;
+    this.centroids.forEach((c, i) => {
+      const d = Math.abs(12 * Math.log2(f0 / c.f0));
+      if (d < bestDist){ bestDist = d; bestIdx = i; }
+    });
+
+    if (bestIdx >= 0 && bestDist <= TH){
+      const c = this.centroids[bestIdx];
+      c.f0 = (c.f0 * c.count + f0) / (c.count + 1);   // 移動平均
+      c.count++;
+      return bestIdx;
+    }
+    if (this.centroids.length < maxSpeakers){
+      this.centroids.push({ f0, count:1 });
+      return this.centroids.length - 1;
+    }
+    return bestIdx >= 0 ? bestIdx : 0;   // 額滿就併到最接近的
+  }
+
+  ensureDefault(){
+    if (!this.centroids.length) this.centroids.push({ f0:150, count:1 });
+    return 0;
+  }
+
+  /** 把角色的音高映射成 TTS 音調，低嗓音 → 低音調 */
+  ttsPitchFor(idx){
+    const c = this.centroids[idx];
+    if (!c) return 1;
+    // 90Hz → 0.7，  150Hz → 1.0，  240Hz → 1.5
+    const p = 1 + (Math.log2(c.f0 / 150)) * 0.75;
+    return Math.min(1.9, Math.max(0.55, +p.toFixed(2)));
+  }
+}
+
+/* ============================================================
+   翻譯（Claude）
+   ============================================================ */
+const SYSTEM_KID = `你是電影的即時中文配音員。把使用者給的英文台詞翻成台灣人日常講話的繁體中文。
+
+規則：
+- 讀者是不懂英文的小學生：用簡單、口語、自然的說法，不要文言、不要書面語。
+- 這是要被「唸出來」的配音，長度盡量貼近原句，不要加解釋、不要加註釋。
+- 只輸出翻譯本身。不要引號、不要前後綴、不要說明、不要任何 XML 標籤。
+- 專有名詞（人名、地名）保留常見中文譯名；沒有通用譯名就音譯。
+- 髒話翻成語氣相當但不粗俗的說法。
+- 如果輸入不是有意義的英文對白（雜訊、辨識錯誤、只有語助詞），只輸出：[skip]`;
+
+const SYSTEM_PLAIN = `你是電影的即時中文字幕翻譯。把使用者給的英文台詞翻成自然的繁體中文口語。
+
+規則：
+- 這是要被「唸出來」的配音，長度盡量貼近原句，不要加解釋、不要加註釋。
+- 只輸出翻譯本身。不要引號、不要前後綴、不要說明、不要任何 XML 標籤。
+- 專有名詞保留常見中文譯名。
+- 如果輸入不是有意義的英文對白（雜訊、辨識錯誤、只有語助詞），只輸出：[skip]`;
+
+async function translate(english, contextPairs, signal){
+  const body = {
+    model: S.model,
+    max_tokens: 400,
+    system: S.style === "kid" ? SYSTEM_KID : SYSTEM_PLAIN,
+    messages: [{ role:"user", content: buildUserMessage(english, contextPairs) }],
+  };
+  // effort / thinking 只在支援的模型上帶
+  if (S.model === "claude-opus-5" || S.model === "claude-sonnet-5"){
+    body.thinking = { type:"disabled" };
+    body.output_config = { effort:"low" };
+  }
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method:"POST", signal,
+    headers:{
+      "content-type":"application/json",
+      "x-api-key": S.apiKey,
+      "anthropic-version":"2023-06-01",
+      "anthropic-dangerous-direct-browser-access":"true",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok){
+    let detail = "";
+    try { detail = (await res.json())?.error?.message || ""; } catch {}
+    throw new Error(`API ${res.status}${detail ? "：" + detail : ""}`);
+  }
+  const data = await res.json();
+  if (data.stop_reason === "refusal") return "";
+  const text = (data.content || [])
+    .filter(b => b.type === "text").map(b => b.text).join("").trim();
+  return cleanTranslation(text);
+}
+
+function buildUserMessage(english, pairs){
+  let s = "";
+  if (pairs.length){
+    s += "前面幾句的上下文（僅供理解代名詞與情境，不要翻譯這一段）：\n";
+    for (const p of pairs) s += `EN: ${p.en}\nZH: ${p.zh}\n`;
+    s += "\n";
+  }
+  s += "請翻譯這一句：\n" + english;
+  return s;
+}
+
+/** 保險：把可能外洩的內部標籤、前綴、包住整句的引號清掉 */
+const QUOTE_PAIRS = [["「","」"],["『","』"],["“","”"],['"','"'],["'","'"],["《","》"]];
+function cleanTranslation(t){
+  let s = String(t || "");
+  // 1. 整段移除模型可能外洩的內部區塊（含內容）
+  s = s.replace(/<(thinking|thought|scratchpad|reasoning|answer)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  // 2. 移除剩下的零星標籤
+  s = s.replace(/<\/?[a-zA-Z][^>]*>/g, "");
+  // 3. 移除「翻譯：」之類的前綴
+  s = s.replace(/^\s*(翻譯|中文|譯文|Translation)\s*[:：]\s*/i, "").trim();
+  // 4. 只在頭尾成對時才剝掉引號（避免破壞句中的括號）
+  for (let i = 0; i < 3; i++){
+    let changed = false;
+    for (const [a,b] of QUOTE_PAIRS){
+      if (s.length > a.length + b.length && s.startsWith(a) && s.endsWith(b)){
+        s = s.slice(a.length, -b.length).trim();
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return s;
+}
+
+/** 模型判定「這不是有意義的台詞」 */
+function isSkip(zh){ return /^\[?\s*skip\s*\]?$/i.test(zh); }
+
+/* ============================================================
+   語音合成（依角色配不同聲音）
+   ============================================================ */
+class Voices {
+  constructor(){ this.list = []; this.load(); }
+  load(){
+    const all = speechSynthesis.getVoices() || [];
+    const zh = all.filter(v => /^zh/i.test(v.lang));
+    // 台灣腔優先
+    zh.sort((a,b) => rank(a) - rank(b));
+    function rank(v){
+      if (/zh[-_]TW/i.test(v.lang)) return 0;
+      if (/zh[-_]HK/i.test(v.lang)) return 2;
+      return 1;
+    }
+    this.list = zh.length ? zh : all;
+  }
+  forSpeaker(idx){
+    if (!this.list.length) return null;
+    if (speakerVoiceOverride[idx]){
+      const v = this.list.find(v => v.voiceURI === speakerVoiceOverride[idx]);
+      if (v) return v;
+    }
+    return this.list[idx % this.list.length];
+  }
+}
+const voices = new Voices();
+speechSynthesis.onvoiceschanged = () => { voices.load(); renderSpeakerList(); };
+const speakerVoiceOverride = {};   // speakerIdx -> voiceURI
+
+let muteUntil = 0;   // 唸中文時暫停聆聽的截止時間
+
+function speak(text, speakerIdx, rate){
+  return new Promise(resolve => {
+    if (!text) return resolve();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voices.forSpeaker(speakerIdx);
+    if (v){ u.voice = v; u.lang = v.lang; } else { u.lang = "zh-TW"; }
+    u.rate = rate;
+    u.pitch = diarizer.ttsPitchFor(speakerIdx);
+    u.volume = 1;
+
+    let done = false;
+    const finish = () => { if (done) return; done = true; muteUntil = performance.now() + 250; resolve(); };
+    u.onend = finish;
+    u.onerror = finish;
+    // 保險：有些平台 onend 不會觸發
+    const guard = setTimeout(finish, Math.max(4000, text.length * 420 / rate));
+    u.onend = () => { clearTimeout(guard); finish(); };
+
+    if (S.pauseWhileSpeaking) muteUntil = performance.now() + 60000; // 講完會被 finish 修正
+    speechSynthesis.speak(u);
+  });
+}
+
+/* ============================================================
+   主流程
+   ============================================================ */
+const diarizer = new Diarizer();
+const tracker = new PitchTracker();
+
+let running = false;
+let recognition = null;
+let seq = 0;                  // 話語序號
+let nextToSpeak = 0;          // 下一個該唸的序號
+const pending = new Map();    // seq -> {status, en, zh, speakerIdx, t0}
+const contextPairs = [];      // 最近幾句 {en, zh}
+let speaking = false;
+let latencySamples = [];
+const seenSpeakers = new Set();
+
+function start(){
+  if (!S.apiKey){ openSettings(); setStatus("err","請先填 API Key"); return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR){
+    setStatus("err","這個瀏覽器不支援語音辨識，請用 Chrome 或 Edge");
+    alert("這個瀏覽器不支援 Web Speech API。\n請改用桌機版的 Chrome 或 Edge。");
+    return;
+  }
+
+  tracker.start().catch(err => {
+    console.warn("麥克風音高分析啟動失敗（角色分辨會失效）：", err);
+    setStatus("warn","無法分析聲音特徵，全部角色會用同一個聲音");
+  });
+
+  recognition = new SR();
+  recognition.lang = "en-US";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
+
+  recognition.onstart = () => setStatus("on","聆聽中");
+  recognition.onerror = ev => {
+    if (ev.error === "no-speech" || ev.error === "aborted") return;
+    if (ev.error === "not-allowed"){
+      setStatus("err","麥克風權限被拒絕");
+      stop();
+      return;
+    }
+    setStatus("warn","辨識錯誤：" + ev.error);
+  };
+  recognition.onend = () => {
+    // Chrome 會自己斷線，要立刻重新接上才能持續聽整部電影
+    if (running){ try { recognition.start(); } catch {} }
+    else setStatus(null,"已停止");
+  };
+  recognition.onresult = onResult;
+
+  running = true;
+  try { recognition.start(); } catch {}
+
+  el.hint.style.display = "none";
+  el.current.style.display = "flex";
+  el.btnStart.textContent = "■ 停止";
+  el.btnStart.classList.add("stop");
+  el.statMode.textContent = "麥克風 · en-US";
+  setStatus("on","聆聽中");
+}
+
+function stop(){
+  running = false;
+  if (recognition){ try { recognition.stop(); } catch {} recognition = null; }
+  tracker.stop();
+  speechSynthesis.cancel();
+  el.btnStart.textContent = "▶ 開始";
+  el.btnStart.classList.remove("stop");
+  el.statMode.textContent = "未啟動";
+  setStatus(null,"已停止");
+}
+
+function onResult(ev){
+  let interim = "";
+  for (let i = ev.resultIndex; i < ev.results.length; i++){
+    const r = ev.results[i];
+    const text = (r[0]?.transcript || "").trim();
+    if (!text) continue;
+    if (r.isFinal) handleFinal(text);
+    else interim = text;
+  }
+  el.interim.textContent = interim ? "… " + interim : "";
+}
+
+function handleFinal(english){
+  // 唸中文的期間收到的，多半是聽到自己 → 丟掉
+  if (S.pauseWhileSpeaking && performance.now() < muteUntil) return;
+  // 太短的（"uh"、"the"）不值得翻
+  if (english.replace(/[^A-Za-z']/g,"").length < 2) return;
+
+  const id = seq++;
+  const feat = tracker.featuresForRecentUtterance();
+  const speakerIdx = diarizer.assign(feat, S.maxSpeakers);
+  if (!seenSpeakers.has(speakerIdx)){ seenSpeakers.add(speakerIdx); renderSpeakerList(); }
+  el.statSpeakers.textContent = "角色 " + diarizer.centroids.length;
+
+  pending.set(id, { status:"pending", en:english, zh:"", speakerIdx, t0:performance.now() });
+  updateQueueStat();
+
+  translate(english, contextPairs.slice(-4))
+    .then(zh => {
+      const rec = pending.get(id);
+      if (!rec) return;                       // 已被跳過
+      rec.zh = (!zh || isSkip(zh)) ? "" : zh;
+      rec.status = "ready";
+      rec.latency = performance.now() - rec.t0;
+      latencySamples.push(rec.latency);
+      if (latencySamples.length > 10) latencySamples.shift();
+      const avg = latencySamples.reduce((a,b)=>a+b,0) / latencySamples.length;
+      el.statLatency.textContent = "延遲 " + (avg/1000).toFixed(1) + " 秒";
+      drainQueue();
+    })
+    .catch(err => {
+      const rec = pending.get(id);
+      if (rec){ rec.status = "ready"; rec.zh = ""; }
+      setStatus("warn", String(err.message || err));
+      drainQueue();
+    });
+}
+
+/** 依序唸出；落後太多就跳過舊的 */
+async function drainQueue(){
+  if (speaking) return;
+  speaking = true;
+  try {
+    while (true){
+      // 落後太多 → 丟掉最舊的，追上電影進度
+      while (seq - nextToSpeak > S.maxLag){
+        pending.delete(nextToSpeak);
+        nextToSpeak++;
+      }
+      const rec = pending.get(nextToSpeak);
+      if (!rec) {
+        if (nextToSpeak < seq){ nextToSpeak++; continue; }  // 已被丟掉，往前
+        break;
+      }
+      if (rec.status !== "ready") break;                    // 還在翻，等它
+
+      pending.delete(nextToSpeak);
+      nextToSpeak++;
+      updateQueueStat();
+
+      if (!rec.zh) continue;                                // [skip] 或失敗
+
+      showLine(rec);
+      contextPairs.push({ en:rec.en, zh:rec.zh });
+      while (contextPairs.length > 6) contextPairs.shift();
+
+      // 落後越多唸越快
+      const backlog = seq - nextToSpeak;
+      const rate = Math.min(2, S.rate + Math.max(0, backlog - 1) * 0.12);
+      await speak(rec.zh, rec.speakerIdx, rate);
+    }
+  } finally {
+    speaking = false;
+    updateQueueStat();
+  }
+}
+
+function updateQueueStat(){
+  el.statQueue.textContent = "佇列 " + Math.max(0, seq - nextToSpeak);
+}
+
+function showLine(rec){
+  // 把目前這句推到歷史
+  if (el.zh.textContent){
+    const d = document.createElement("div");
+    d.className = "hline";
+    d.textContent = el.zh.textContent;
+    d.style.color = SPEAKER_COLORS[(+el.zh.dataset.spk || 0) % SPEAKER_COLORS.length];
+    el.history.appendChild(d);
+    while (el.history.children.length > 2) el.history.removeChild(el.history.firstChild);
+  }
+  const color = SPEAKER_COLORS[rec.speakerIdx % SPEAKER_COLORS.length];
+  el.speaker.textContent = "角色 " + (rec.speakerIdx + 1);
+  el.speaker.style.color = color;
+  el.speaker.style.borderColor = color;
+  el.zh.textContent = rec.zh;
+  el.zh.dataset.spk = rec.speakerIdx;
+  el.zh.style.color = color;
+  el.en.textContent = rec.en;
+}
+
+/* ============================================================
+   設定面板
+   ============================================================ */
+function openSettings(){ el.settings.classList.add("show"); el.cover.classList.add("show"); }
+function closeSettings(){ el.settings.classList.remove("show"); el.cover.classList.remove("show"); }
+
+function bindSettings(){
+  el.apiKey.value = S.apiKey;
+  el.model.value = S.model;
+  el.style.value = S.style;
+  el.rate.value = S.rate;      el.rateVal.textContent = (+S.rate).toFixed(2);
+  el.pauseWhileSpeaking.checked = S.pauseWhileSpeaking;
+  el.maxLag.value = S.maxLag;  el.lagVal.textContent = S.maxLag;
+  el.maxSpeakers.value = S.maxSpeakers; el.maxSpkVal.textContent = S.maxSpeakers;
+
+  el.apiKey.oninput = e => { S.apiKey = e.target.value.trim(); saveSettings(); };
+  el.model.onchange = e => { S.model = e.target.value; saveSettings(); };
+  el.style.onchange = e => { S.style = e.target.value; saveSettings(); };
+  el.rate.oninput = e => { S.rate = +e.target.value; el.rateVal.textContent = S.rate.toFixed(2); saveSettings(); };
+  el.pauseWhileSpeaking.onchange = e => { S.pauseWhileSpeaking = e.target.checked; saveSettings(); };
+  el.maxLag.oninput = e => { S.maxLag = +e.target.value; el.lagVal.textContent = S.maxLag; saveSettings(); };
+  el.maxSpeakers.oninput = e => { S.maxSpeakers = +e.target.value; el.maxSpkVal.textContent = S.maxSpeakers; saveSettings(); };
+
+  el.btnResetSpeakers.onclick = () => {
+    diarizer.reset(); seenSpeakers.clear();
+    for (const k of Object.keys(speakerVoiceOverride)) delete speakerVoiceOverride[k];
+    el.statSpeakers.textContent = "角色 0";
+    renderSpeakerList();
+  };
+}
+
+function renderSpeakerList(){
+  const idxs = [...seenSpeakers].sort((a,b) => a-b);
+  if (!idxs.length){
+    el.speakerList.innerHTML = '<small style="color:#6b7684">開始之後，聽到不同的人就會出現在這裡。</small>';
+    return;
+  }
+  el.speakerList.innerHTML = "";
+  for (const i of idxs){
+    const row = document.createElement("div");
+    row.className = "spk";
+    const sw = document.createElement("span");
+    sw.className = "swatch";
+    sw.style.background = SPEAKER_COLORS[i % SPEAKER_COLORS.length];
+    const name = document.createElement("span");
+    const f0 = diarizer.centroids[i]?.f0;
+    name.textContent = "角色 " + (i+1) + (f0 ? ` (${Math.round(f0)}Hz)` : "");
+    name.style.minWidth = "110px";
+    const sel = document.createElement("select");
+    if (!voices.list.length){
+      const o = document.createElement("option");
+      o.textContent = "（系統沒有中文語音）";
+      sel.appendChild(o); sel.disabled = true;
+    } else {
+      const auto = document.createElement("option");
+      auto.value = ""; auto.textContent = "自動";
+      sel.appendChild(auto);
+      for (const v of voices.list){
+        const o = document.createElement("option");
+        o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`;
+        sel.appendChild(o);
+      }
+      sel.value = speakerVoiceOverride[i] || "";
+      sel.onchange = e => {
+        if (e.target.value) speakerVoiceOverride[i] = e.target.value;
+        else delete speakerVoiceOverride[i];
+      };
+    }
+    row.append(sw, name, sel);
+    el.speakerList.appendChild(row);
+  }
+}
+
+/* ============================================================
+   啟動
+   ============================================================ */
+bindSettings();
+renderSpeakerList();
+el.btnStart.onclick = () => running ? stop() : start();
+el.btnSettings.onclick = openSettings;
+el.btnCloseSettings.onclick = closeSettings;
+el.cover.onclick = closeSettings;
+window.addEventListener("beforeunload", () => { if (running) stop(); });
+if (!S.apiKey) setStatus(null, "請先到設定填入 API Key");
+</script>
+</body>
+</html>
