@@ -311,7 +311,7 @@
     {
       "k": "z1",
       "g": "灌墨",
-      "label": "第1段 針尖高於孔頂",
+      "label": "第1段 針尖距濾網",
       "unit": "mm",
       "min": 0,
       "max": 20
@@ -335,8 +335,8 @@
     {
       "k": "z2",
       "g": "灌墨",
-      "label": "第2段 針尖高度",
-      "unit": "×內腔高",
+      "label": "第2段 針尖位置",
+      "unit": "×內腔長",
       "min": 0.05,
       "max": 0.95
     },
@@ -359,8 +359,8 @@
     {
       "k": "z3",
       "g": "灌墨",
-      "label": "第3段 針尖高度",
-      "unit": "×內腔高",
+      "label": "第3段 針尖位置",
+      "unit": "×內腔長",
       "min": 0.05,
       "max": 0.95
     },
@@ -437,9 +437,9 @@
       "label": "擺放姿態",
       "unit": "",
       "opts": [
-        "normal",
-        "side",
-        "inv"
+        "portdown",
+        "upright",
+        "portup"
       ]
     },
     {
@@ -505,7 +505,7 @@
     "bpMax": 6,
     "gridH": "4",
     "cfl": 0.25,
-    "orient": "normal",
+    "orient": "portdown",
     "dPamb": 0
   },
   "scenarios": {

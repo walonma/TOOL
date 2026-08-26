@@ -322,14 +322,14 @@ const PARAMS=[
  {g:'灌墨',k:'vTarget',t:'rng',label:'目標灌墨量',min:100,max:260,step:5,u:'ml',d:0},
  {g:'灌墨',k:'p1',t:'rng',label:'第1段 壓力',min:2,max:120,step:1,u:'kPa',d:0},
  {g:'灌墨',k:'f1',t:'rng',label:'第1段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
- {g:'灌墨',k:'z1',t:'rng',label:'第1段 針尖高於孔頂',min:0,max:20,step:.5,u:'mm',d:1},
+ {g:'灌墨',k:'z1',t:'rng',label:'第1段 針尖距濾網',min:0,max:20,step:.5,u:'mm',d:1},
  {g:'灌墨',k:'p2',t:'rng',label:'第2段 壓力',min:2,max:120,step:1,u:'kPa',d:0},
  {g:'灌墨',k:'f2',t:'rng',label:'第2段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
- {g:'灌墨',k:'z2',t:'rng',label:'第2段 針尖高度',min:.05,max:.95,step:.05,u:'×內腔高',d:2},
+ {g:'灌墨',k:'z2',t:'rng',label:'第2段 針尖位置',min:.05,max:.95,step:.05,u:'×內腔長',d:2},
  {g:'灌墨',k:'p3',t:'rng',label:'第3段 壓力',min:2,max:120,step:1,u:'kPa',d:0},
  {g:'灌墨',k:'f3',t:'rng',label:'第3段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
- {g:'灌墨',k:'z3',t:'rng',label:'第3段 針尖高度',min:.05,max:.95,step:.05,u:'×內腔高',d:2,
-  hint:'三段佔比會自動正規化成 100%。針從流道孔上方 2mm 起，分三段往上抬。'},
+ {g:'灌墨',k:'z3',t:'rng',label:'第3段 針尖位置',min:.05,max:.95,step:.05,u:'×內腔長',d:2,
+  hint:'灌墨時墨匣出墨口朝下。針從遠端沿長度方向插入、穿過整個海棉，停在離濾網 2mm 處開始第1段；之後分三段邊灌邊沿同軸抽離，第2、3段的位置以內腔長的比例表示。三段佔比會自動正規化成 100%。'},
 
  {g:'噴墨',k:'nNoz',t:'rng',label:'噴孔數',min:50,max:600,step:10,u:'孔',d:0},
  {g:'噴墨',k:'vDrop',t:'rng',label:'單點墨滴體積',min:2,max:60,step:1,u:'pl',d:0},
@@ -345,8 +345,9 @@ const PARAMS=[
   hint:'網格越細越準但越慢。做參數比較用粗網格，出結論前用細網格確認。'},
  {g:'解算器',k:'cfl',t:'rng',label:'CFL 安全係數',min:.05,max:.45,step:.01,u:'',d:2},
  {g:'解算器',k:'orient',t:'sel',label:'擺放姿態',
-  opts:[['normal','正放'],['side','側倒（出墨口朝下）'],['inv','倒置']],
-  hint:'改變重力方向。側倒與倒置用來檢查運輸／使用姿態下的漏墨風險。'},
+  opts:[['portdown','出墨口朝下（灌墨與預設儲存姿態）'],['upright','噴嘴橫向（概念圖姿態）'],
+        ['portup','出墨口朝上（倒置）']],
+  hint:'重力方向。灌墨時墨匣朝下，灌完維持同一姿態計算背壓與噴墨。改成其他姿態可檢查運輸／使用時的漏墨風險 —— 出墨口朝下時墨柱壓在噴孔上，背壓絕對值最小、最容易漏。'},
  {g:'解算器',k:'dPamb',t:'rng',label:'環境測試 氣壓降',min:0,max:40,step:1,u:'kPa',d:0,
   hint:'模擬空運（艙壓降）或升溫造成孔隙內空氣膨脹，算出會被擠出多少墨。'},
 ];
@@ -362,7 +363,7 @@ const DEFAULTS={
   vac:5, needR:0.8, needL:15, vTarget:180,
   p1:40, f1:0.30, z1:2.0, p2:25, f2:0.40, z2:0.35, p3:12, f3:0.30, z3:0.70,
   nNoz:300, vDrop:12, freq:8, duty:0.15, bpMin:1.0, bpMax:6.0,
-  gridH:'4', cfl:0.25, orient:'normal', dPamb:0,
+  gridH:'4', cfl:0.25, orient:'portdown', dPamb:0,
 };
 
 const PRESETS={
@@ -444,7 +445,9 @@ function buildProps(G,p){
         pEnt=new Float32Array(N);
   const dcell=0.0254/p.PPI, r0=0.25*dcell, df=p.strutFrac*dcell;
   const cosT=Math.cos(p.theta*Math.PI/180), sig=p.sigma*MNM;
-  const gv = p.orient==='normal'?[0,0,-G0] : p.orient==='side'?[0,-G0,0] : [0,0,G0];
+  const gv = p.orient==='portdown' ? [0,-G0,0]     // 出墨口朝下（灌墨與預設儲存姿態）
+           : p.orient==='portup'   ? [0, G0,0]     // 出墨口朝上（倒置）
+           : [0,0,-G0];                            // 噴嘴橫向（概念圖姿態）
   let poreV=0;
   for(let id=0;id<N;id++){
     if(typ[id]!==1) continue;
@@ -469,20 +472,22 @@ function buildProps(G,p){
   return {phi,kx,ky,kz,invR,pEnt,gpot,poreV,rFilFace,pBubble,rNeedle,kMesh};
 }
 
-/* 針尖 cell：x 置中、緊貼出墨端，高度隨灌墨段別上抬 */
+/* 針尖 cell。灌墨時墨匣出墨口朝下，針從遠端 (y=L) 沿長度方向插入，
+   穿過整個海棉停在離濾網 z1 的位置，再分三段邊灌邊沿同軸抽離。
+   下針點在兩塊海棉正中間（左右切時即接縫上），並與流道孔同高。      */
 function needleCell(G,p,stage){
-  const {h,nx,ny,nz,H,typ,hz,R,bh,circ}=G;
-  const half = circ?R:bh/2;
-  let z = stage===0 ? hz+half+p.z1*MM : (stage===1 ? p.z2*G.H : p.z3*G.H);
-  z=clamp(z,h*0.5,G.H-h*0.5);
-  const i=clamp(Math.floor(G.xc/h),0,nx-1);
-  const j=clamp(Math.floor(Math.max(G.bossL*0.5,h*0.5)/h),0,ny-1);
-  let k=clamp(Math.floor(z/h),0,nz-1);
-  for(let d=0;d<nz;d++){                       // 若落在凸台或斜切角內就往上找
-    const kk=clamp(k+d,0,nz-1), id=i+nx*(j+ny*kk);
-    if(typ[id]===1) return {id,i,j,k:kk,z:(kk+.5)*h};
+  const {h,nx,ny,nz,typ,hz}=G;
+  const filterY=G.bossL+(p.filterOn?p.meshT*MM:0);
+  let y = stage===0 ? filterY+p.z1*MM : (stage===1 ? p.z2*G.L : p.z3*G.L);
+  y=clamp(y,h*0.5,G.L-h*0.5);
+  const i=clamp(Math.floor(G.xc/h),0,nx-1);    // 兩塊海棉正中間
+  const k=clamp(Math.floor(hz/h),0,nz-1);      // 與流道孔同高
+  const j0=clamp(Math.floor(y/h),0,ny-1);
+  for(let d=0;d<ny;d++){                       // 落在凸台內就往遠端退一格
+    const jj=clamp(j0+d,0,ny-1), id=i+nx*(jj+ny*k);
+    if(typ[id]===1) return {id,i,j:jj,k,y:(jj+.5)*h};
   }
-  for(let id=0;id<G.N;id++) if(typ[id]===1) return {id,i:0,j:0,k:0,z:h*.5};
+  for(let id=0;id<G.N;id++) if(typ[id]===1) return {id,i:0,j:0,k:0,y:h*.5};
   return null;
 }
 
@@ -834,7 +839,7 @@ function fillKPI(sim){
     if(S[id]<0.1) dry+=w; }
   const mean=pv>0?sum/pv:0, varr=pv>0?Math.max(0,sum2/pv-mean*mean):0;
   let col=0,colN=0;
-  if(st.tip){ for(let k=0;k<nz;k++){ const id=st.tip.i+nx*(st.tip.j+ny*k);
+  if(st.tip){ for(let j=0;j<ny;j++){ const id=st.tip.i+nx*(j+ny*st.tip.k);
     if(typ[id]===1){ col+=S[id]; colN++; } } }
   return {t:st.tFillEnd, ml:st.injected*1e6, mean, cv:mean>0?Math.sqrt(varr)/mean:0,
     dryFrac:pv>0?dry/pv:0, overflowMl:st.overflowAt>=0?st.overflowAt*1e6:-1,
@@ -914,14 +919,14 @@ function stepSim(sim){
 
   if(st.phase==='fill'){
     if(st.overflowAt<0){
-      const {nx,ny,nz,typ}=G, k=nz-1;
+      const {nx,ny,nz,typ}=G, jFar=ny-1;               // 針的入口端＝朝上的那一面
       let wet=0,tot=0;
-      for(let j=0;j<ny;j++) for(let i=0;i<nx;i++){
-        const id=i+nx*(j+ny*k);
+      for(let k=0;k<nz;k++) for(let i=0;i<nx;i++){
+        const id=i+nx*(jFar+ny*k);
         if(typ[id]!==1) continue; tot++; if(S[id]>0.9) wet++;
       }
       st.topWet=tot?wet/tot:0;
-      if(tot&&wet/tot>0.15) st.overflowAt=st.injected;   // 頂層見墨面積超過 15% 才算溢流
+      if(tot&&wet/tot>0.15) st.overflowAt=st.injected;   // 遠端面見墨超過 15% 才算溢流
     }
     if(st.steps%20===0) st.sFill.push([st.t,st.injected*1e6,st.stage]);
     st.stallSteps = Qn<=1e-13 ? st.stallSteps+1 : 0;
@@ -964,10 +969,25 @@ function stepSim(sim){
       st.snaps.push({label:`噴墨中 · 剩 ${fmt(ink*1e6,0)} ml · 背壓 ${fmt(st.bp,2)} kPa`,
                      S:Float32Array.from(S)});
       if(st.eolInk==null){
-        if(Math.abs(st.bp)>p.bpMax){ st.eolInk=ink; st.eolReason='背壓超出上限'; }
-        else if(M.pBubble<Infinity && Math.abs(st.bp)*KPA>=M.pBubble*0.98){
-          st.eolInk=ink; st.eolReason='達濾網氣泡點'; }
-        else if(st.fmaxQ<Qd){ st.eolInk=ink; st.eolReason='供墨跟不上需求'; }
+        // 掃描是離散的，若直接取「條件成立的那一級」，利用率會被量化成 1/NLEV 的階梯。
+        // 改成在前一級（仍合格）與這一級之間對交越點線性內插。
+        const L=st.jetLevels, pv=L.length>=2?L[L.length-2]:null;
+        const lerp=(pOK,pBad,vOK,vBad,thr)=>{
+          if(pv==null||!isFinite(vOK)||vOK===vBad) return ink;
+          const t=(vOK-thr)/(vOK-vBad);
+          return pOK+clamp(t,0,1)*(pBad-pOK);
+        };
+        const bpNow=Math.abs(st.bp), inkMl=ink*1e6;   // jetLevels 存 ml，ink 是 m³
+        if(bpNow>p.bpMax){
+          st.eolInk=pv?lerp(pv[0],inkMl,Math.abs(pv[1]),bpNow,p.bpMax)*1e-6:ink;
+          st.eolReason='背壓超出上限';
+        } else if(M.pBubble<Infinity && bpNow*KPA>=M.pBubble*0.98){
+          st.eolInk=pv?lerp(pv[0],inkMl,Math.abs(pv[1]),bpNow,M.pBubble*0.98/KPA)*1e-6:ink;
+          st.eolReason='達濾網氣泡點';
+        } else if(st.fmaxQ<Qd){
+          st.eolInk=pv?lerp(pv[0],inkMl,pv[2],st.fmaxQ*3.6e9,Qd*3.6e9)*1e-6:ink;
+          st.eolReason='供墨跟不上需求';
+        }
       }
       st.jetIdx++;
       if(st.jetIdx>NLEV){ st.kpiJet=jetKPI(sim); st.phase='done';
@@ -1040,7 +1060,7 @@ function drawField(cv,sim,mode,slice,Sarr){
     const py=hCSS-((mode==='top'?st.tip.i:st.tip.k)+.5)*h*sy;
     g.strokeStyle=css('--s2'); g.lineWidth=2;
     g.beginPath(); g.arc(px,py,5,0,7); g.stroke();
-    g.beginPath(); g.moveTo(px,py-5); g.lineTo(px,Math.max(0,py-24)); g.stroke();
+    g.beginPath(); g.moveTo(px+5,py); g.lineTo(wCSS,py); g.stroke();   // 針身通往遠端
   }
   g.strokeStyle=hair; g.lineWidth=1; g.strokeRect(.5,.5,wCSS-1,hCSS-1);
 }
@@ -1445,7 +1465,7 @@ async function selfTest(){
   await yield_();
   // 2 重力驅動通量：與 Darcy 解析比對（驗證有限體積的面積／距離／調和平均／守恆）
   {
-    const pp=Object.assign({},P,{gridH:'5',foldStr:0,orient:'normal'});
+    const pp=Object.assign({},P,{gridH:'5',foldStr:0,orient:'upright'});
     const sim=makeSim(pp), {G,M,S}=sim;
     S.fill(0.7); sim.updPot();
     sim.dV.fill(0); sim.buildBlob(null); sim.fluxes(1);
@@ -1466,28 +1486,29 @@ async function selfTest(){
   await yield_();
   // 3 時間推進 vs 解析平衡態：兩套獨立方法的交叉驗證
   {
-    const pp=Object.assign({},P,{gridH:'5',foldStr:0,orient:'normal'});
+    const pp=Object.assign({},P,{gridH:'5',foldStr:0,orient:'portdown'});
     const sim=makeSim(pp), {G,M,S}=sim;
     S.fill(0.55); sim.st.pAir=0;
     // 只跑原始的鬆弛推進，不觸發相位邏輯的解析收斂
     let nstep=0;
-    for(;nstep<9000;nstep++){
+    for(;nstep<20000;nstep++){
       sim.updPot(); sim.buildBlob(null); sim.dV.fill(0); sim.fluxes(1);
       const dt=Math.min(DTMAX,sim.dtLimit(),sim.dtFromRates());
       sim.applyDV(dt); sim.st.t+=dt;
     }
     sim.updPot(); const bpMarch=sim.extract(0).bp;
-    // 推進解的 Pc–z 斜率應趨近 ρg（此檢查作用在推進解上，非解析解）
+    // 出墨口朝下時重力沿 y，故沿 y 擬合 Pc 梯度（此檢查作用在推進解上，非解析解）
     const xs=[],ys=[];
-    for(let k=0;k<G.nz;k++){
+    for(let j=0;j<G.ny;j++){
       let sPc=0,c=0;
-      for(let j=0;j<G.ny;j++) for(let i=0;i<G.nx;i++){
+      for(let k=0;k<G.nz;k++) for(let i=0;i<G.nx;i++){
         const id=i+G.nx*(j+G.ny*k);
         if(G.typ[id]!==1||Math.abs(G.Cf[id]-pp.C)>0.01*pp.C) continue;
+        if(S[id]>=SATFLOW) continue;      // 飽和區的壓力是自由變數，Pc 被釘在進入壓力，不可納入擬合
         const Se=clamp((S[id]-pp.Swr)/(1-pp.Swr),SEMIN,1);
         sPc+=Math.min(M.pEnt[id]*Math.pow(Se,-1/pp.lambda),M.pEnt[id]*PCMAX); c++;
       }
-      if(c>3){ xs.push((k+.5)*G.h); ys.push(sPc/c); }
+      if(c>3){ xs.push((j+.5)*G.h); ys.push(sPc/c); }
     }
     let slope=NaN;
     if(xs.length>4){
@@ -1496,8 +1517,8 @@ async function selfTest(){
       slope=nu/de;
     }
     const exp=pp.rho*G0, errS=Math.abs(slope-exp)/exp;
-    chk('靜水平衡：推進解的 Pc–z 斜率 = ρg',errS<0.15,
-      `時間推進 ${nstep} 步（模擬 ${fmt(sim.st.t,1)} s）後斜率 ${fmt(slope,0)} Pa/m，理論 ρg = ${fmt(exp,0)} Pa/m，差 ${fmt(errS*100,1)}%`);
+    chk('靜水平衡：推進解的 Pc 梯度 = ρg（沿重力軸）',errS<0.15,
+      `出墨口朝下、重力沿長度方向；時間推進 ${nstep} 步（模擬 ${fmt(sim.st.t,1)} s）後 Pc–y 斜率 ${fmt(slope,0)} Pa/m，理論 ρg = ${fmt(exp,0)} Pa/m，差 ${fmt(errS*100,1)}%（已排除完全飽和的 cell —— 那裡 Pc 被釘在進入壓力）`);
     // 與解析平衡態比對
     const before=Float32Array.from(S);
     sim.snapEquil();
@@ -1511,7 +1532,7 @@ async function selfTest(){
       `飽和度場逐點差 RMS ${fmt(Math.sqrt(ss/cnt),4)}、最大 ${fmt(dmax,4)}`);
     say(`         逐點最大差反映的是推進解尚未完全鬆弛的浸潤前緣；積分量（背壓）已一致，代表解析平衡態可信。`);
     const hcap=2*pp.sigma*MNM*Math.cos(pp.theta*Math.PI/180)/(pp.rho*G0*(0.25*0.0254/pp.PPI/Math.pow(pp.C,pp.pExp)));
-    say(`         參考：本組參數的自然毛細上升高度 h = 2σcosθ/(ρgr) = ${fmt(hcap*100,1)} cm（內腔高 ${fmt(P.H,1)} cm）`);
+    say(`         參考：本組參數的自然毛細上升高度 h = 2σcosθ/(ρgr) = ${fmt(hcap*100,1)} cm（重力軸長度 ${fmt(P.L,1)} cm）`);
   }
   await yield_();
   // 4 濾網壓損量級
@@ -1571,7 +1592,9 @@ const HELP=`
 
 <h3 style="margin:14px 0 6px;font-size:14px">三個階段</h3>
 <p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
-<b>1 · 灌墨</b>　盒內先抽真空，長針從上方插到流道孔上方 2mm，分三段加壓灌墨、針同步分三段上抬。
+<b>1 · 灌墨</b>　<b>墨匣出墨口朝下</b>，盒內先抽真空。長針從正上方（海棉長度方向的遠端）沿
+<b>長度方向</b>插入，穿過整個海棉、從<b>兩塊海棉的正中間</b>下針，停在<b>離濾網 2mm</b> 處開始第1段；
+之後分三段邊加壓灌墨、邊沿同一軸向抽離墨匣。因為重力指向出墨口，這等於「由下往上填、針隨液面上升而退」。
 針尖一旦把周圍灌到全飽和，就形成一團飽和血泡；血泡內的壓力用一維求根解出，再由血泡邊界把墨往外推。
 這樣既保留了「壓力控制」的物理，又不必付出全隱式求解的代價。此階段是逐步時間推進的，可以直接看到浸潤前緣怎麼走。</p>
 <p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
@@ -1597,7 +1620,7 @@ const HELP=`
 
 <h3 style="margin:14px 0 6px;font-size:14px">怎麼讀四個指標</h3>
 <ul style="margin:0 0 10px;padding-left:20px;color:var(--ink-2);line-height:1.8">
-<li><b>儲墨背壓</b>：太小（絕對值）會漏墨滴墨，太大噴頭拉不動墨而斷墨。要落在窗口內，而且噴到快沒墨時仍不能超出上限 —— 看「背壓 vs 含墨量」曲線何時離開灰帶。</li>
+<li><b>儲墨背壓</b>：太小（絕對值）會漏墨滴墨，太大噴頭拉不動墨而斷墨。要落在窗口內，而且噴到快沒墨時仍不能超出上限 —— 看「背壓 vs 含墨量」曲線何時離開灰帶。<b>姿態影響很大</b>：出墨口朝下時墨柱壓在噴孔上，背壓絕對值最小、最容易漏；出墨口朝上則相反。可用「擺放姿態」逐一檢查。</li>
 <li><b>墨水利用率</b>：報廢時還卡在海棉裡的墨就是殘墨。壓縮倍率越高、皺折越嚴重，毛細抓得越緊，殘墨越多；接縫阻斷則會讓另一側整塊拿不到。</li>
 <li><b>灌墨良率</b>：分成「灌完當下」與「沉降平衡後」兩組數字。灌完當下的未浸潤區多半只是浸潤前緣還沒鋪開，沉降後就補滿了 —— 除非那塊區域根本接不到墨。<b>兩者的差距要靠沉降時間常數來判斷</b>：若產線灌完就包裝出貨，看的是「灌完當下」；若有靜置時間且長於時間常數，看的是「沉降平衡後」。</li>
 <li><b>噴墨供墨</b>：滿墨時海棉的供墨能力通常遠超噴頭需求（餘裕可達數十倍），瓶頸在噴頭本身；真正要看的是「供墨開始跟不上是在剩幾 ml 的時候」——那就是報廢點，也直接決定利用率。</li>
@@ -1610,7 +1633,10 @@ const HELP=`
 <li>乾區毛細吸力設有上限（進入壓力的 30 倍）。Brooks–Corey 在 S→0 時 Pc 發散到數 MPa，那不是真實海棉的行為。</li>
 <li>皺折以「局部壓縮倍率隨與凸台距離指數衰減」建模，不解海棉的力學變形。<code>皺折壓實強度</code> 與 <code>影響範圍</code> 兩個係數建議用實測背壓反推校正。</li>
 <li>濾網簡化為出墨面上的串聯流阻加上一個氣泡點門檻，不解網孔尺度的流場。網格解析不出孔形狀時，出墨導通會依真實孔面積做修正，但孔徑跨不到 3 格時仍應調細網格。</li>
-<li>灌墨長針的針身穿過海棉所造成的孔道未建模（針很細）；「針道短路指數」是偵測這個風險的間接指標 —— 它量的是針所在那一整column 的平均飽和度相對全域的倍率。</li>
+<li>灌墨長針的針身穿過海棉所造成的孔道<b>不建模</b>（經確認：針徑 Φ1.6mm 相對於網格本來就解析不出來，
+且壓縮海棉有彈性、針抽走後孔道會合起來）。「針道短路指數」仍保留為間接指標 —— 它量的是針的行進軸上
+那一整條線的平均飽和度相對全域的倍率，超過 1.5 就代表墨明顯偏好沿針道跑。</li>
+<li>噴墨掃描的報廢點在相鄰兩級之間<b>線性內插</b>，否則利用率會被量化成 1/24 ≈ 4.2% 的階梯。</li>
 <li>不模擬單顆墨滴的噴發動力學；噴墨端以流量需求（噴孔數×墨滴體積×頻率×佔空比）進入模型。</li>
 <li>灌墨時噴嘴視為封住（實務上灌墨前會封膜），所以灌墨階段不會從出墨口漏出去。</li>
 </ul>
