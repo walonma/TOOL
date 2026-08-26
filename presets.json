@@ -1,0 +1,537 @@
+{
+  "_說明": "匯入用的情境檔。介面上按「匯入 JSON」選這個檔即可套用。單一情境請用 params 物件；下方 scenarios 是幾組現成的覆寫值，把想要的那組合併進 params 再匯入。",
+  "_欄位": [
+    {
+      "k": "split",
+      "g": "情境",
+      "label": "海棉切法",
+      "unit": "",
+      "opts": [
+        "x",
+        "y",
+        "none"
+      ]
+    },
+    {
+      "k": "splitFrac",
+      "g": "情境",
+      "label": "海棉1 佔比",
+      "unit": "",
+      "min": 0.15,
+      "max": 0.85
+    },
+    {
+      "k": "seam",
+      "g": "情境",
+      "label": "接縫特性",
+      "unit": "",
+      "min": -1,
+      "max": 1
+    },
+    {
+      "k": "W",
+      "g": "幾何",
+      "label": "內腔寬",
+      "unit": "cm",
+      "min": 2,
+      "max": 8
+    },
+    {
+      "k": "L",
+      "g": "幾何",
+      "label": "內腔長（出墨方向）",
+      "unit": "cm",
+      "min": 5,
+      "max": 16
+    },
+    {
+      "k": "H",
+      "g": "幾何",
+      "label": "內腔高",
+      "unit": "cm",
+      "min": 3,
+      "max": 14
+    },
+    {
+      "k": "chamY",
+      "g": "幾何",
+      "label": "斜切角 沿長度",
+      "unit": "cm",
+      "min": 0,
+      "max": 4
+    },
+    {
+      "k": "chamZ",
+      "g": "幾何",
+      "label": "斜切角 沿高度",
+      "unit": "cm",
+      "min": 0,
+      "max": 6
+    },
+    {
+      "k": "C",
+      "g": "海棉",
+      "label": "壓縮倍率",
+      "unit": "倍",
+      "min": 1,
+      "max": 5
+    },
+    {
+      "k": "PPI",
+      "g": "海棉",
+      "label": "孔目數",
+      "unit": "PPI",
+      "min": 30,
+      "max": 110
+    },
+    {
+      "k": "phi0",
+      "g": "海棉",
+      "label": "自由態孔隙率",
+      "unit": "",
+      "min": 0.9,
+      "max": 0.99
+    },
+    {
+      "k": "pExp",
+      "g": "海棉",
+      "label": "孔徑收縮指數",
+      "unit": "",
+      "min": 0.33,
+      "max": 1
+    },
+    {
+      "k": "aniso",
+      "g": "海棉",
+      "label": "滲透率異向係數",
+      "unit": "",
+      "min": 0,
+      "max": 2
+    },
+    {
+      "k": "strutFrac",
+      "g": "海棉",
+      "label": "骨架絲徑比",
+      "unit": "",
+      "min": 0.08,
+      "max": 0.25
+    },
+    {
+      "k": "lambda",
+      "g": "海棉",
+      "label": "孔徑分佈指數 λ",
+      "unit": "",
+      "min": 1.2,
+      "max": 5
+    },
+    {
+      "k": "Swr",
+      "g": "海棉",
+      "label": "殘餘飽和度",
+      "unit": "",
+      "min": 0,
+      "max": 0.15
+    },
+    {
+      "k": "holeShape",
+      "g": "流道孔",
+      "label": "孔形狀",
+      "unit": "",
+      "opts": [
+        "circle",
+        "rect"
+      ]
+    },
+    {
+      "k": "holeD",
+      "g": "流道孔",
+      "label": "圓孔直徑",
+      "unit": "cm",
+      "min": 0.5,
+      "max": 1
+    },
+    {
+      "k": "holeW",
+      "g": "流道孔",
+      "label": "長方孔寬",
+      "unit": "cm",
+      "min": 0.5,
+      "max": 1
+    },
+    {
+      "k": "holeH",
+      "g": "流道孔",
+      "label": "長方孔高",
+      "unit": "cm",
+      "min": 0.3,
+      "max": 2.5
+    },
+    {
+      "k": "holeZ",
+      "g": "流道孔",
+      "label": "孔中心高度",
+      "unit": "cm",
+      "min": 0.4,
+      "max": 6
+    },
+    {
+      "k": "bossL",
+      "g": "流道孔",
+      "label": "孔長（擠入海棉深度）",
+      "unit": "cm",
+      "min": 0.3,
+      "max": 1
+    },
+    {
+      "k": "foldStr",
+      "g": "流道孔",
+      "label": "皺折壓實強度",
+      "unit": "",
+      "min": 0,
+      "max": 3
+    },
+    {
+      "k": "foldSpan",
+      "g": "流道孔",
+      "label": "皺折影響範圍",
+      "unit": "×孔長",
+      "min": 0.3,
+      "max": 3
+    },
+    {
+      "k": "filterOn",
+      "g": "濾網",
+      "label": "裝濾網",
+      "unit": ""
+    },
+    {
+      "k": "meshDp",
+      "g": "濾網",
+      "label": "有效孔徑",
+      "unit": "µm",
+      "min": 5,
+      "max": 30
+    },
+    {
+      "k": "meshEps",
+      "g": "濾網",
+      "label": "開孔率",
+      "unit": "",
+      "min": 0.03,
+      "max": 0.3
+    },
+    {
+      "k": "meshT",
+      "g": "濾網",
+      "label": "網厚",
+      "unit": "mm",
+      "min": 0.05,
+      "max": 0.5
+    },
+    {
+      "k": "mu",
+      "g": "墨水",
+      "label": "黏度",
+      "unit": "mPa·s",
+      "min": 1,
+      "max": 12
+    },
+    {
+      "k": "sigma",
+      "g": "墨水",
+      "label": "表面張力",
+      "unit": "mN/m",
+      "min": 20,
+      "max": 60
+    },
+    {
+      "k": "theta",
+      "g": "墨水",
+      "label": "與海棉接觸角",
+      "unit": "°",
+      "min": 0,
+      "max": 75
+    },
+    {
+      "k": "rho",
+      "g": "墨水",
+      "label": "密度",
+      "unit": "kg/m³",
+      "min": 900,
+      "max": 1250
+    },
+    {
+      "k": "vac",
+      "g": "灌墨",
+      "label": "抽真空至",
+      "unit": "kPa 絕對",
+      "min": 0.5,
+      "max": 101
+    },
+    {
+      "k": "needR",
+      "g": "灌墨",
+      "label": "針內半徑",
+      "unit": "mm",
+      "min": 0.3,
+      "max": 1.5
+    },
+    {
+      "k": "needL",
+      "g": "灌墨",
+      "label": "針長",
+      "unit": "cm",
+      "min": 5,
+      "max": 30
+    },
+    {
+      "k": "vTarget",
+      "g": "灌墨",
+      "label": "目標灌墨量",
+      "unit": "ml",
+      "min": 100,
+      "max": 260
+    },
+    {
+      "k": "p1",
+      "g": "灌墨",
+      "label": "第1段 壓力",
+      "unit": "kPa",
+      "min": 2,
+      "max": 120
+    },
+    {
+      "k": "f1",
+      "g": "灌墨",
+      "label": "第1段 容量佔比",
+      "unit": "",
+      "min": 0.05,
+      "max": 0.8
+    },
+    {
+      "k": "z1",
+      "g": "灌墨",
+      "label": "第1段 針尖高於孔頂",
+      "unit": "mm",
+      "min": 0,
+      "max": 20
+    },
+    {
+      "k": "p2",
+      "g": "灌墨",
+      "label": "第2段 壓力",
+      "unit": "kPa",
+      "min": 2,
+      "max": 120
+    },
+    {
+      "k": "f2",
+      "g": "灌墨",
+      "label": "第2段 容量佔比",
+      "unit": "",
+      "min": 0.05,
+      "max": 0.8
+    },
+    {
+      "k": "z2",
+      "g": "灌墨",
+      "label": "第2段 針尖高度",
+      "unit": "×內腔高",
+      "min": 0.05,
+      "max": 0.95
+    },
+    {
+      "k": "p3",
+      "g": "灌墨",
+      "label": "第3段 壓力",
+      "unit": "kPa",
+      "min": 2,
+      "max": 120
+    },
+    {
+      "k": "f3",
+      "g": "灌墨",
+      "label": "第3段 容量佔比",
+      "unit": "",
+      "min": 0.05,
+      "max": 0.8
+    },
+    {
+      "k": "z3",
+      "g": "灌墨",
+      "label": "第3段 針尖高度",
+      "unit": "×內腔高",
+      "min": 0.05,
+      "max": 0.95
+    },
+    {
+      "k": "nNoz",
+      "g": "噴墨",
+      "label": "噴孔數",
+      "unit": "孔",
+      "min": 50,
+      "max": 600
+    },
+    {
+      "k": "vDrop",
+      "g": "噴墨",
+      "label": "單點墨滴體積",
+      "unit": "pl",
+      "min": 2,
+      "max": 60
+    },
+    {
+      "k": "freq",
+      "g": "噴墨",
+      "label": "噴印頻率",
+      "unit": "kHz",
+      "min": 0.5,
+      "max": 20
+    },
+    {
+      "k": "duty",
+      "g": "噴墨",
+      "label": "噴印佔空比",
+      "unit": "",
+      "min": 0.01,
+      "max": 1
+    },
+    {
+      "k": "bpMin",
+      "g": "噴墨",
+      "label": "背壓窗口 下限",
+      "unit": "kPa",
+      "min": 0.2,
+      "max": 4
+    },
+    {
+      "k": "bpMax",
+      "g": "噴墨",
+      "label": "背壓窗口 上限",
+      "unit": "kPa",
+      "min": 1,
+      "max": 12
+    },
+    {
+      "k": "gridH",
+      "g": "解算器",
+      "label": "網格解析度",
+      "unit": "",
+      "opts": [
+        "5",
+        "4",
+        "2.5"
+      ]
+    },
+    {
+      "k": "cfl",
+      "g": "解算器",
+      "label": "CFL 安全係數",
+      "unit": "",
+      "min": 0.05,
+      "max": 0.45
+    },
+    {
+      "k": "orient",
+      "g": "解算器",
+      "label": "擺放姿態",
+      "unit": "",
+      "opts": [
+        "normal",
+        "side",
+        "inv"
+      ]
+    },
+    {
+      "k": "dPamb",
+      "g": "解算器",
+      "label": "環境測試 氣壓降",
+      "unit": "kPa",
+      "min": 0,
+      "max": 40
+    }
+  ],
+  "params": {
+    "split": "x",
+    "splitFrac": 0.5,
+    "seam": 0.25,
+    "W": 4,
+    "L": 10.3,
+    "H": 8,
+    "chamY": 1.3,
+    "chamZ": 2.5,
+    "C": 3,
+    "PPI": 80,
+    "phi0": 0.97,
+    "pExp": 0.5,
+    "aniso": 1,
+    "strutFrac": 0.15,
+    "lambda": 2.5,
+    "Swr": 0.03,
+    "holeShape": "circle",
+    "holeD": 1,
+    "holeW": 1,
+    "holeH": 1,
+    "holeZ": 2,
+    "bossL": 0.5,
+    "foldStr": 1,
+    "foldSpan": 1,
+    "filterOn": true,
+    "meshDp": 12,
+    "meshEps": 0.12,
+    "meshT": 0.15,
+    "mu": 3,
+    "sigma": 32,
+    "theta": 30,
+    "rho": 1050,
+    "vac": 5,
+    "needR": 0.8,
+    "needL": 15,
+    "vTarget": 180,
+    "p1": 40,
+    "f1": 0.3,
+    "z1": 2,
+    "p2": 25,
+    "f2": 0.4,
+    "z2": 0.35,
+    "p3": 12,
+    "f3": 0.3,
+    "z3": 0.7,
+    "nNoz": 300,
+    "vDrop": 12,
+    "freq": 8,
+    "duty": 0.15,
+    "bpMin": 1,
+    "bpMax": 6,
+    "gridH": "4",
+    "cfl": 0.25,
+    "orient": "normal",
+    "dPamb": 0
+  },
+  "scenarios": {
+    "情境1 · 左右切 · 壓縮3倍": {
+      "split": "x",
+      "splitFrac": 0.5,
+      "C": 3
+    },
+    "情境2 · 上下切 · 壓縮3倍": {
+      "split": "y",
+      "splitFrac": 0.3,
+      "C": 3
+    },
+    "對照 · 不切 · 壓縮3倍": {
+      "split": "none",
+      "C": 3
+    },
+    "情境1 · 左右切 · 壓縮5倍": {
+      "split": "x",
+      "splitFrac": 0.5,
+      "C": 5
+    },
+    "情境2 · 上下切 · 壓縮5倍": {
+      "split": "y",
+      "splitFrac": 0.3,
+      "C": 5
+    }
+  }
+}
