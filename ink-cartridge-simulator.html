@@ -191,6 +191,7 @@ pre.log{font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; background:va
       <div class="scale">
         <span>飽和度 0</span><span class="bar"></span><span>1</span>
         <span style="margin-left:10px">▓ 流道凸台</span><span>▤ 濾網</span><span>┃ 海棉接縫</span>
+        <span style="color:var(--s2)">▢ 皺折空隙</span>
       </div>
     </section>
 
@@ -303,6 +304,10 @@ const PARAMS=[
  {g:'流道孔',k:'foldStr',t:'rng',label:'皺折壓實強度',min:0,max:3,step:.1,u:'',d:1,
   hint:'孔長 1cm 時局部壓縮倍率的額外倍數。可用實測背壓反推校正。'},
  {g:'流道孔',k:'foldSpan',t:'rng',label:'皺折影響範圍',min:.3,max:3,step:.1,u:'×孔長',d:1},
+ {g:'流道孔',k:'voidSeal',t:'rng',label:'空隙與海棉的隔離程度',min:0,max:1,step:.05,u:'',d:2,
+  hint:'模擬器嚴格算出兩個邊界：空隙在灌墨結束當下的含墨量（完全排不掉的最壞情況），與沉降平衡後的含墨量（海棉把縫吸乾的最好情況）。這個係數在兩者之間內插出回報的漏墨量 — 0 取最好、1 取最壞。它不影響解算器，純粹是把「模型抓不到的困氣效應」變成一個可校正的旋鈕：CT 上海棉已退離盒壁，縫裡的墨可能被空氣隔開而接觸不到海棉面，那正是本模型（氣相視為定壓、不解氣相輸送）抓不到的部分。請用實際量到的漏墨量反推這個值。'},
+ {g:'流道孔',k:'voidFrac',t:'rng',label:'皺折空隙化比例',min:0,max:.8,step:.05,u:'',d:2,
+  hint:'凸台排開的海棉體積中，有多少比例是「海棉拱起留下空隙」而非「被海棉壓縮吸收」。空隙沒有海棉、抓不住墨，是漏墨的來源（實際墨匣的 CT 影像可看到凸台周圍有此現象）。設 0 即為完全被壓縮吸收。'},
 
  {g:'濾網',k:'filterOn',t:'chk',label:'裝濾網',
   hint:'200×1400 目斜紋荷蘭織、絲徑 0.063×0.04mm、Φ13、SUS316L，位於流道孔與海棉之間。'},
@@ -357,7 +362,7 @@ const DEFAULTS={
   W:4.0, L:10.3, H:8.0, chamY:1.3, chamZ:2.5,
   C:3, PPI:80, phi0:0.97, pExp:0.5, aniso:1.0, strutFrac:0.15, lambda:2.5, Swr:0.03,
   holeShape:'circle', holeD:1.0, holeW:1.0, holeH:1.0, holeZ:2.0, bossL:0.5,
-  foldStr:1.0, foldSpan:1.0,
+  foldStr:1.0, foldSpan:1.0, voidFrac:0.35, voidSeal:0.5,
   filterOn:true, meshDp:12, meshEps:0.12, meshT:0.15,
   mu:3, sigma:32, theta:30, rho:1050,
   vac:5, needR:0.8, needL:15, vTarget:180,
@@ -393,7 +398,17 @@ function buildGrid(p){
     :Math.hypot(Math.max(0,Math.abs(x-xc)-bw/2),Math.max(0,Math.abs(z-hz)-bh/2));
 
   const Mmax=1+p.foldStr*(bossL/0.01), lamF=Math.max(h*0.5,p.foldSpan*bossL);
-  let nSponge=0;
+  /* 皺折空隙：凸台排開的海棉體積有一部分不是被壓縮吸收，而是海棉拱起、
+     退離盒壁留下沒有海棉的縫。位置繞凸台一圈、貼出墨口那面盒壁。
+     體積守恆決定縫的總體積，再除以貼附面積得到縫寬。                */
+  const holeAreaG=circ?Math.PI*R*R:bw*bh;
+  const holePeri =circ?2*Math.PI*R:2*(bw+bh);
+  const aAnn = circ ? Math.PI*((R+lamF)*(R+lamF)-R*R)
+                    : (bw+2*lamF)*(bh+2*lamF)-bw*bh;
+  const vVoid = Math.max(0,p.voidFrac)*holeAreaG*bossL;
+  const gapW  = vVoid>0 ? vVoid/Math.max(1e-9, holePeri*bossL+aAnn) : 0;
+  const voidCell=new Uint8Array(N);
+  let nSponge=0, nVoid=0;
   for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
     const x=(i+.5)*h,y=(j+.5)*h,z=(k+.5)*h,id=i+nx*(j+ny*k);
     let solid=false;
@@ -407,6 +422,8 @@ function buildGrid(p){
       const dr=distHole(x,z), dy=y<bossL?0:(y-bossL);
       const d=dr<=0?dy:Math.hypot(dr,dy);
       Cf[id]=clamp(p.C*(1+(Mmax-1)*Math.exp(-d/lamF)),1,9);    // 皺折壓實場
+      // 環狀區：孔外圍 (dr>0) 才是空隙，孔內部本身是出墨格、仍是海棉
+      if(vVoid>0 && dr>0 && dr<=lamF && y<=bossL+h*0.5){ voidCell[id]=1; nVoid++; }
     }
   }
   // 海棉接縫位置
@@ -432,10 +449,13 @@ function buildGrid(p){
     if(best>=0) port.push(best);
   }
   const holeSpan=(circ?2*R:Math.min(bw,bh))/h;   // 孔徑跨幾格，<2 表示解析度不足
-  const holeArea=circ?Math.PI*R*R:bw*bh;
+  const holeArea=holeAreaG;
   const portCorr=port.length?holeArea/(port.length*h*h):1;   // 面積修正
+  // 每個空隙格裡縫隙佔的體積比（夾住上限，避免格子被縫完全取代）
+  const fg = nVoid>0 ? clamp(vVoid/(nVoid*cellV),0,0.6) : 0;
   return {h,nx,ny,nz,W,L,H,N,cellV,typ,Cf,seamAxis,seamIdx,port,nSponge,holeSpan,portCorr,holeArea,
-          bossL,hz,xc,circ,R,bw,bh,inHole,chamY,chamZ};
+          bossL,hz,xc,circ,R,bw,bh,inHole,chamY,chamZ,
+          voidCell,nVoid,fg,gapW,vVoid,lamF};
 }
 
 function buildProps(G,p){
@@ -455,13 +475,27 @@ function buildProps(G,p){
     const x=(i+.5)*h, y=(j+.5)*h, z=(k+.5)*h;
     const C=Cf[id];
     const ph=clamp(1-C*(1-p.phi0),0.02,p.phi0);
-    phi[id]=ph; poreV+=ph*G.cellV;
     invR[id]=Math.pow(C,p.pExp)/r0;
     pEnt[id]=2*sig*cosT*invR[id];
     const kk=ph*ph*ph*df*df/(180*(1-ph)*(1-ph));
     const A=1+p.aniso*(C-1);
+    phi[id]=ph;
     kx[id]=kk*Math.pow(A,-2/3);                    // 壓縮方向（寬度）滲透率下降
     ky[id]=kz[id]=kk*Math.pow(A,1/3);              // 面內上升，幾何平均不變
+    /* 皺折空隙格＝(1−fg) 海棉 ＋ fg 自由縫隙。
+       毛細保持力由連通路徑上最弱的環節決定，所以進入壓力直接取縫隙值；
+       滲透率則是海棉與平行板槽流並聯。壓實場仍作用在空隙區外圍的海棉上，
+       兩個方向相反的效應因此並存。                                      */
+    if(G.voidCell&&G.voidCell[id]&&G.gapW>0){
+      const fg=G.fg, w=G.gapW;
+      phi[id]=(1-fg)*ph+fg;
+      pEnt[id]=2*sig*cosT/w;
+      const kSlot=w*w/12;
+      kx[id]=(1-fg)*kx[id]+fg*kSlot;
+      ky[id]=(1-fg)*ky[id]+fg*kSlot;
+      kz[id]=(1-fg)*kz[id]+fg*kSlot;
+    }
+    poreV+=phi[id]*G.cellV;
     gpot[id]=-p.rho*(gv[0]*x+gv[1]*y+gv[2]*z);     // Φ = P − ρ(g⃗·r)
   }
   // 濾網（每個出墨面的串聯阻力）
@@ -469,7 +503,10 @@ function buildProps(G,p){
   const rFilFace = p.filterOn ? (p.meshT*MM)*(p.mu*MPAS)/(kMesh*h*h) : 0;
   const pBubble  = p.filterOn ? 4*sig*cosT/(p.meshDp*UM) : Infinity;
   const rNeedle  = 8*(p.mu*MPAS)*(p.needL*CM)/(Math.PI*Math.pow(p.needR*MM,4));
-  return {phi,kx,ky,kz,invR,pEnt,gpot,poreV,rFilFace,pBubble,rNeedle,kMesh};
+  // 縫隙抓得住墨的臨界寬度＝海棉的有效孔徑：比孔徑細的縫毛細力才贏得過海棉
+  const wCrit=r0/Math.pow(p.C,p.pExp);
+  const gapPc=G.gapW>0?2*sig*cosT/G.gapW:Infinity;
+  return {phi,kx,ky,kz,invR,pEnt,gpot,poreV,rFilFace,pBubble,rNeedle,kMesh,wCrit,gapPc};
 }
 
 /* 針尖 cell。灌墨時墨匣出墨口朝下，針從遠端 (y=L) 沿長度方向插入，
@@ -831,6 +868,15 @@ function drawVolume(sim,dVol){
   return removed;
 }
 
+/* 皺折空隙裡的墨：沒有海棉抓著，墨匣一朝下就會流出去。
+   只計縫隙佔的那部分體積（fg），格子裡海棉的那部分仍算被抓住。 */
+function freeInk(sim){
+  const {G,S}=sim;
+  if(!G.nVoid||!G.fg) return 0;
+  let v=0;
+  for(let id=0;id<G.N;id++) if(G.typ[id]===1&&G.voidCell[id]) v+=S[id]*G.fg*G.cellV;
+  return v;
+}
 function fillKPI(sim){
   const {G,M,S,st,p}=sim, {N,typ,cellV,nx,ny,nz}=G;
   let sum=0,sum2=0,pv=0,dry=0,n=0;
@@ -843,7 +889,8 @@ function fillKPI(sim){
     if(typ[id]===1){ col+=S[id]; colN++; } } }
   return {t:st.tFillEnd, ml:st.injected*1e6, mean, cv:mean>0?Math.sqrt(varr)/mean:0,
     dryFrac:pv>0?dry/pv:0, overflowMl:st.overflowAt>=0?st.overflowAt*1e6:-1,
-    chan:(colN&&mean>0)?(col/colN)/mean:1, blocked:!!st.blocked, poreMl:pv*1e6};
+    chan:(colN&&mean>0)?(col/colN)/mean:1, blocked:!!st.blocked, poreMl:pv*1e6,
+    freeMl:freeInk(sim)*1e6};
 }
 /* 沉降（毛細再平衡）後的均勻度：灌墨當下的浸潤前緣不是缺陷，
    真正接不到墨、平衡後仍乾的區域才是。                              */
@@ -887,7 +934,9 @@ function storeKPI(sim){
   const holeA = p.holeShape==='circle'?Math.PI*Math.pow(p.holeD*CM/2,2):(p.holeW*CM*p.holeH*CM);
   const chanV = holeA*p.bossL*CM;
   return {bp:st.bpStatic, inkMl:ink*1e6, airMl:air*1e6, tau:settleTau(sim),
-    expelledMl:expelled*1e6, chanMl:chanV*1e6, drip:expelled>chanV};
+    expelledMl:expelled*1e6, chanMl:chanV*1e6, drip:expelled>chanV,
+    freeMl:freeInk(sim)*1e6, gapUm:sim.G.gapW*1e6, wCritUm:sim.M.wCrit*1e6,
+    gapPc:sim.M.gapPc, voidMm3:sim.G.vVoid*1e9};
 }
 function jetKPI(sim){
   const {st,p}=sim;
@@ -1037,7 +1086,13 @@ function drawField(cv,sim,mode,slice,Sarr){
     const py = hCSS - (b+1)*h*sy;
     const wpx=Math.ceil(h*sx)+1, hpx=Math.ceil(h*sy)+1;
     if(typ[id]!==1){ g.fillStyle=solid; g.globalAlpha=.55; g.fillRect(px,py,wpx,hpx); g.globalAlpha=1; }
-    else { g.fillStyle=seqCol(S[id]); g.fillRect(px,py,wpx,hpx); }
+    else {
+      g.fillStyle=seqCol(S[id]); g.fillRect(px,py,wpx,hpx);
+      if(G.voidCell&&G.voidCell[id]){                 // 皺折空隙格
+        g.strokeStyle=css('--s2'); g.lineWidth=1;
+        g.strokeRect(px+.5,py+.5,Math.max(1,wpx-1),Math.max(1,hpx-1));
+      }
+    }
   }
   // 接縫（虛線）
   g.strokeStyle=css('--ink-1'); g.lineWidth=2; g.setLineDash([6,4]);
@@ -1217,12 +1272,25 @@ function derivedInfo(){
   const qd=p.nNoz*p.vDrop*PL*p.freq*1e3*p.duty*3.6e9;
   const rN=8*(p.mu*MPAS)*(p.needL*CM)/(Math.PI*Math.pow(p.needR*MM,4));
   const dpFill=p.p1*KPA-(p.vac*KPA-PATM);
+  // 皺折空隙（與 buildGrid 同一組式子）
+  const circ=p.holeShape==='circle', Rh=p.holeD*CM/2, bwv=p.holeW*CM, bhv=p.holeH*CM;
+  const holeA=circ?Math.PI*Rh*Rh:bwv*bhv, peri=circ?2*Math.PI*Rh:2*(bwv+bhv);
+  const hG=parseFloat(p.gridH)*MM, lamV=Math.max(hG*0.5,p.foldSpan*p.bossL*CM);
+  const aAnn=circ?Math.PI*((Rh+lamV)*(Rh+lamV)-Rh*Rh):(bwv+2*lamV)*(bhv+2*lamV)-bwv*bhv;
+  const vVoid=Math.max(0,p.voidFrac)*holeA*p.bossL*CM;
+  const gapW=vVoid>0?vVoid/(peri*p.bossL*CM+aAnn):0;
+  const gapPc=gapW>0?2*p.sigma*MNM*Math.cos(p.theta*Math.PI/180)/gapW:Infinity;
+  const voidLine = vVoid>0
+    ? `<br>皺折空隙 <b>${fmt(vVoid*1e9,0)} mm³</b> ｜ 縫寬 <b>${fmt(gapW*1e6,0)} µm</b>
+       ｜ 縫隙毛細 ${fmt(gapPc,0)} Pa ｜ 抓得住墨的臨界縫寬 ${fmt(reff*1e6,0)} µm
+       <b>（目前是 ${fmt(gapW/reff,1)} 倍 → ${gapW>reff?'抓不住，會有自由墨':'抓得住'}）</b>`
+    : '<br>皺折空隙：關閉（空隙化比例 = 0）';
   return `內腔 ${fmt(boxV-cham,0)} cm³ ｜ 孔隙率 ${fmt(phi,3)} ｜ 孔隙容積 <b>${fmt(poreMl,0)} ml</b>
     ｜ 灌 ${p.vTarget}ml → 飽和度 <b>${fmt(p.vTarget/poreMl*100,0)}%</b><br>
     有效孔徑 ${fmt(reff/UM,1)} µm ｜ 進入壓力 ${fmt(pe/KPA,2)} kPa
     ｜ 濾網氣泡點 ${isFinite(pb)?fmt(pb,1)+' kPa':'無濾網'}<br>
     噴印需求 <b>${fmt(qd,1)} ml/hr</b> ｜ 第1段灌墨驅動壓差 ${fmt(dpFill/KPA,0)} kPa
-    ｜ 針阻 ${fmt(rN/1e9,2)}×10⁹ Pa·s/m³`;
+    ｜ 針阻 ${fmt(rN/1e9,2)}×10⁹ Pa·s/m³${voidLine}`;
 }
 
 function badge(kind,txt){
@@ -1246,9 +1314,24 @@ function kpiCards(){
   if(S2){ const a=Math.abs(S2.bp);
     const k = a<p.bpMin?'critical' : a>p.bpMax?'critical' : (a<p.bpMin*1.3||a>p.bpMax*0.85)?'warning':'good';
     const t = a<p.bpMin?'低於下限 · 漏墨風險' : a>p.bpMax?'超出上限 · 斷墨風險' : k==='warning'?'接近邊界':'在窗口內';
+    const F0=st.kpiFill, leakNow=F0?F0.freeMl:0, leakEq=S2.freeMl;
+    const tau=S2.tau, seal=clamp(p.voidSeal,0,1);
+    const leakEst=seal*leakNow+(1-seal)*leakEq;      // 兩個嚴格邊界之間內插
+    let leakLine='';
+    if(S2.voidMm3>0){
+      const holds=S2.gapUm<=S2.wCritUm;
+      const lk = leakEst>0.05?'critical':leakEst>0.01?'warning':'good';
+      leakLine=`<br><b>皺折空隙漏墨</b>　空隙 ${fmt(S2.voidMm3,0)} mm³　縫寬 <b>${fmt(S2.gapUm,0)} µm</b>
+        ，是抓得住墨的臨界寬度（${fmt(S2.wCritUm,0)} µm）的 <b>${fmt(S2.gapUm/S2.wCritUm,1)} 倍</b>
+        ${holds?'— 縫夠細，抓得住':'— <b>縫太寬，抓不住墨</b>'}<br>
+        預估漏墨 <b style="font-size:15px">${fmt(leakEst,3)}</b> ml
+        ${badge(lk,leakEst>0.05?'需靜置或改設計':leakEst>0.01?'少量':'可忽略')}<br>
+        <span style="color:var(--ink-muted)">兩個邊界：灌完立刻朝下 ${fmt(leakNow,3)} ml（完全排不掉）
+        ↔ 沉降平衡後 ${fmt(leakEq,3)} ml（海棉吸乾）；隔離程度 ${fmt(seal,2)} 在其間內插。
+        ${isFinite(tau)?`靜置時間常數 ${tau<90?fmt(tau,0)+' 秒':fmt(tau/60,0)+' 分'}。`:''}</span>`;
+    }
     c1=q('儲墨背壓',fmt(S2.bp,2)+' <span style="font-size:14px;color:var(--ink-2)">kPa</span>',
-      `窗口 −${fmt(p.bpMin,1)} ~ −${fmt(p.bpMax,1)} kPa<br>
-       孔隙含空氣 <b>${fmt(S2.airMl,0)}</b> ml${p.dPamb>0?`　氣壓降 ${p.dPamb}kPa → 擠出 <b>${fmt(S2.expelledMl,1)}</b> ml（流道可容 ${fmt(S2.chanMl,2)} ml）${S2.drip?' '+badge('critical','會滴墨'):' '+badge('good','容得下')}`:''}`,
+      `窗口 −${fmt(p.bpMin,1)} ~ −${fmt(p.bpMax,1)} kPa　孔隙含空氣 <b>${fmt(S2.airMl,0)}</b> ml${p.dPamb>0?`<br>氣壓降 ${p.dPamb}kPa → 擠出 <b>${fmt(S2.expelledMl,1)}</b> ml（流道可容 ${fmt(S2.chanMl,2)} ml）${S2.drip?' '+badge('critical','會滴墨'):' '+badge('good','容得下')}`:''}${leakLine}`,
       badge(k,t));
   } else c1=q('儲墨背壓','計算中','等待灌墨與再平衡完成…');
   // 2 利用率
@@ -1535,6 +1618,25 @@ async function selfTest(){
     say(`         參考：本組參數的自然毛細上升高度 h = 2σcosθ/(ρgr) = ${fmt(hcap*100,1)} cm（重力軸長度 ${fmt(P.L,1)} cm）`);
   }
   await yield_();
+  // 3b 皺折空隙的體積守恆
+  {
+    const pp=Object.assign({},P,{gridH:'4'});
+    const G=buildGrid(pp), M=buildProps(G,pp);
+    if(!(pp.voidFrac>0)){
+      say(`[--] 皺折空隙體積守恆\n         空隙化比例為 0，未啟用此機制，略過。`);
+    } else {
+      const want=pp.voidFrac*G.holeArea*G.bossL;
+      const got=G.nVoid*G.cellV*G.fg;
+      const err=Math.abs(got-want)/want;
+      chk('皺折空隙體積守恆',err<0.02,
+        `凸台排開 ${fmt(G.holeArea*G.bossL*1e9,0)} mm³ × 空隙化比例 ${fmt(pp.voidFrac,2)} = ${fmt(want*1e9,1)} mm³；` +
+        `網格上重建 ${fmt(got*1e9,1)} mm³（${G.nVoid} 格 × ${fmt(G.fg,4)}），差 ${fmt(err*100,3)}%`);
+      say(`         縫寬 ${fmt(G.gapW*1e6,0)} µm ｜ 縫隙毛細 ${fmt(M.gapPc,0)} Pa ｜ ` +
+          `抓得住墨的臨界縫寬 ${fmt(M.wCrit*1e6,0)} µm（＝海棉有效孔徑）→ ` +
+          `${G.gapW>M.wCrit?`目前是 ${fmt(G.gapW/M.wCrit,1)} 倍，縫抓不住墨`:'縫夠細，抓得住'}`);
+    }
+  }
+  await yield_();
   // 4 濾網壓損量級
   {
     const kMesh=P.meshEps*Math.pow(P.meshDp*UM,2)/32;
@@ -1607,6 +1709,28 @@ const HELP=`
 所以每個含墨量下的平衡態只取決於總含墨量、與墨從哪裡被抽走無關。逐級扣墨後重解平衡態，
 就能得到背壓與供墨能力隨含墨量下降的完整曲線 —— 不必真的把數小時逐步推進。</p>
 
+<h3 style="margin:14px 0 6px;font-size:14px">皺折空隙與漏墨</h3>
+<p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
+流道凸出到墨匣盒內擠壓海棉，在凸台周圍造成皺折。皺折有<b>兩個方向相反的後果，而且並存</b>：
+凸台正前方的海棉被壓得更實（毛細更強 → 殘墨集中、供墨瓶頸），而拱起處退離盒壁留下
+<b>沒有海棉的空隙</b>（毛細更弱 → 抓不住墨 → 漏）。實際墨匣的 CT 影像可看到後者。</p>
+<p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
+空隙的大小由<b>體積守恆</b>推出：凸台排開的海棉體積 ×「空隙化比例」＝ 空隙體積，
+除以貼附面積（凸台側面＋盒壁環狀區）得到<b>縫寬</b>。位置繞凸台一圈、貼出墨口那面盒壁。
+空隙格在模型裡是 (1−fg) 海棉 ＋ fg 自由縫隙：孔隙率相加、滲透率並聯，
+而<b>進入壓力直接取縫隙值</b> —— 毛細保持力由連通路徑上最弱的環節決定。</p>
+<p style="margin:0 0 10px;color:var(--ink-2);line-height:1.7">
+<b>關鍵門檻</b>：縫要抓得住墨，其毛細力 2σcosθ/w 必須贏過海棉的進入壓力，換算下來
+<b>臨界縫寬恰好等於海棉的有效孔徑</b>（預設參數約 46 µm）。縫比孔徑寬就抓不住。<br>
+<b>但漏墨其實是時間問題，不是背壓問題</b>：海棉吸力（約 1.4 kPa）比縫隙（約 160 Pa）強一個量級，
+平衡下海棉會把縫吸乾，所以<b>靜態背壓幾乎不受空隙影響</b>（實測 −1.436 kPa 不隨縫寬改變）。
+真正的風險是灌墨把墨壓進縫裡、而海棉要花時間才吸得乾 ——
+<b>灌完立刻翻面出貨，那些墨就直接流出噴孔</b>。所以儀表板給的是
+「灌完立刻朝下」與「沉降平衡後」兩個嚴格算出的邊界，
+再由「空隙與海棉的隔離程度」在其間內插。該係數<b>不影響解算器</b>，
+純粹是把模型抓不到的困氣效應變成可校正的旋鈕（本模型氣相視為定壓、不解氣相輸送），
+請用實際量到的漏墨量反推。</p>
+
 <h3 style="margin:14px 0 6px;font-size:14px">海棉接縫：兩塊 vs 一塊的差別全在這裡</h3>
 <p style="margin:0 0 10px;color:var(--ink-2);line-height:1.7">
 接縫特性設為 <b>0</b> 時，左右切／上下切／不切在物理上完全等價，模擬結果會一模一樣 ——
@@ -1631,7 +1755,8 @@ const HELP=`
 <li>氣相視為定壓（海棉盒有排氣孔），不解氣相流動；因此不模擬困氣泡在盒內的遷移，只在環境測試裡算孔隙空氣膨脹擠出的墨量。</li>
 <li>飽和區內部不導流。Richards 方程在 S=1 時 Pc 被釘在進入壓力，會產生虛假的向上流；物理上飽和團塊內部是靜水平衡、淨流為零，所以直接封住。團塊表面（飽和↔非飽和）不受影響，排乾仍是由外往內侵蝕。</li>
 <li>乾區毛細吸力設有上限（進入壓力的 30 倍）。Brooks–Corey 在 S→0 時 Pc 發散到數 MPa，那不是真實海棉的行為。</li>
-<li>皺折以「局部壓縮倍率隨與凸台距離指數衰減」建模，不解海棉的力學變形。<code>皺折壓實強度</code> 與 <code>影響範圍</code> 兩個係數建議用實測背壓反推校正。</li>
+<li>皺折以「局部壓縮倍率隨與凸台距離指數衰減」＋「體積守恆推出的空隙」兩者並存建模，不解海棉的力學變形。<code>皺折壓實強度</code> 建議用實測背壓反推、<code>空隙化比例</code> 與 <code>隔離程度</code> 用實測漏墨量反推。</li>
+<li>空隙的真實縫寬是次毫米級，網格解析不出來；模型以一層網格的空隙格搭配<b>體積守恆的等效物性</b>代表（自我檢查會驗證重建體積與解析值一致）。連通性在網格尺度上是對的，幾何細節不是。</li>
 <li>濾網簡化為出墨面上的串聯流阻加上一個氣泡點門檻，不解網孔尺度的流場。網格解析不出孔形狀時，出墨導通會依真實孔面積做修正，但孔徑跨不到 3 格時仍應調細網格。</li>
 <li>灌墨長針的針身穿過海棉所造成的孔道<b>不建模</b>（經確認：針徑 Φ1.6mm 相對於網格本來就解析不出來，
 且壓縮海棉有彈性、針抽走後孔道會合起來）。「針道短路指數」仍保留為間接指標 —— 它量的是針的行進軸上

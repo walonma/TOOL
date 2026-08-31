@@ -199,6 +199,22 @@
       "max": 3
     },
     {
+      "k": "voidSeal",
+      "g": "流道孔",
+      "label": "空隙與海棉的隔離程度",
+      "unit": "",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "k": "voidFrac",
+      "g": "流道孔",
+      "label": "皺折空隙化比例",
+      "unit": "",
+      "min": 0,
+      "max": 0.8
+    },
+    {
       "k": "filterOn",
       "g": "濾網",
       "label": "裝濾網",
@@ -476,6 +492,8 @@
     "bossL": 0.5,
     "foldStr": 1,
     "foldSpan": 1,
+    "voidFrac": 0.35,
+    "voidSeal": 0.5,
     "filterOn": true,
     "meshDp": 12,
     "meshEps": 0.12,
