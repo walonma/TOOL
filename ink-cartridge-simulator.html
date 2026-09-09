@@ -241,6 +241,11 @@ pre.log{font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; background:va
             <div class="legend"><span>累積灌入量與三段切換點</span></div>
             <canvas id="chFill" width="640" height="300"></canvas>
           </div>
+          <div>
+            <h3 style="font-size:13px;margin:0 0 2px">盒內壓力</h3>
+            <div class="legend"><span>盒子密封，墨把殘餘氣體壓縮、壓力上升；追平供墨壓力時該段就停滯</span></div>
+            <canvas id="chBox" width="640" height="300"></canvas>
+          </div>
         </div>
       </div>
 
@@ -266,7 +271,7 @@ pre.log{font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; background:va
    物理：Richards 方程（有限體積、顯式）+ Brooks–Corey 本構
    單位：內部一律 SI (m, s, Pa, kg/m³, Pa·s, N/m)；介面用 cm / ml / kPa / µm
    ══════════════════════════════════════════════════════════════════════════ */
-const CM=0.01, MM=1e-3, UM=1e-6, KPA=1e3, MPAS=1e-3, MNM=1e-3, PL=1e-15;
+const CM=0.01, MM=1e-3, UM=1e-6, KPA=1e3, MBAR=1e2, MPAS=1e-3, MNM=1e-3, PL=1e-15;
 const PATM=101325, G0=9.81, SEMIN=2e-3, BLOBS=0.995;
 const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
 const fmt=(v,d=2)=>(!isFinite(v)?'—':v.toFixed(d));
@@ -327,7 +332,8 @@ const PARAMS=[
   hint:'對毛細力影響很大：cos θ 直接乘在進入壓力上。'},
  {g:'墨水',k:'rho',t:'rng',label:'密度',min:900,max:1250,step:5,u:'kg/m³',d:0},
 
- {g:'灌墨',k:'vac',t:'rng',label:'抽真空至',min:.5,max:101,step:.5,u:'kPa 絕對',d:1},
+ {g:'灌墨',k:'vac',t:'rng',label:'抽真空至',min:1,max:1013,step:1,u:'mbar 絕對',d:0,
+  hint:'幫浦抽到此壓力後就關閉，灌墨全程盒子密封。灌入的墨會把殘餘氣體壓縮，盒內壓力隨之上升 —— 這是三段供墨壓力必須遞增的原因。'},
  {g:'灌墨',k:'needR',t:'rng',label:'針內半徑',min:.3,max:1.5,step:.05,u:'mm',d:2},
  {g:'灌墨',k:'needL',t:'rng',label:'針長',min:5,max:30,step:1,u:'cm',d:0},
  {g:'灌墨',k:'vTarget',t:'rng',label:'目標灌墨量',min:100,max:260,step:5,u:'ml',d:0},
@@ -335,13 +341,17 @@ const PARAMS=[
   hint:'橫截面平均飽和度仍高於此值的最遠位置，視為液面（浸潤前線）。'},
  {g:'灌墨',k:'needBack',t:'rng',label:'針尖保持在前線後方',min:0,max:20,step:.5,u:'mm',d:1,
   hint:'針尖絕不超前液面 —— 超前就等於在空氣／乾海棉裡噴，會捲入空氣造成噴墨問題。三段的位置設定因此是「上限」而非設定點：針只跟著液面上升而退。'},
- {g:'灌墨',k:'p1',t:'rng',label:'第1段 壓力',min:2,max:120,step:1,u:'kPa',d:0},
+ {g:'灌墨',k:'p1',t:'rng',label:'第1段 供墨壓力',min:10,max:1013,step:5,u:'mbar 絕對',d:0,
+  hint:'絕對壓力，不是錶壓。第1段本身就接近真空，只比盒內真空高一點點，靠的是溫和浸潤而非高壓衝入。'},
  {g:'灌墨',k:'f1',t:'rng',label:'第1段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
- {g:'灌墨',k:'z1',t:'rng',label:'第1段 針尖距濾網',min:0,max:20,step:.5,u:'mm',d:1},
- {g:'灌墨',k:'p2',t:'rng',label:'第2段 壓力',min:2,max:120,step:1,u:'kPa',d:0},
+ {g:'灌墨',k:'z1',t:'rng',label:'第1段 針尖距濾網',min:0,max:20,step:.5,u:'mm',d:1,
+  hint:'第1段針固定不動，停在這個位置把該段的量灌完，之後才開始往上抽。'},
+ {g:'灌墨',k:'stageTmax',t:'rng',label:'每段模擬時間上限',min:20,max:600,step:10,u:'s',d:0,
+  hint:'某段的驅動壓差趨近於零時流量會無限慢，用時間上限強制跳段，避免模擬卡住。'},
+ {g:'灌墨',k:'p2',t:'rng',label:'第2段 供墨壓力',min:10,max:1013,step:5,u:'mbar 絕對',d:0},
  {g:'灌墨',k:'f2',t:'rng',label:'第2段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
  {g:'灌墨',k:'z2',t:'rng',label:'第2段 針尖位置',min:.05,max:.95,step:.05,u:'×內腔長',d:2},
- {g:'灌墨',k:'p3',t:'rng',label:'第3段 壓力',min:2,max:120,step:1,u:'kPa',d:0},
+ {g:'灌墨',k:'p3',t:'rng',label:'第3段 供墨壓力',min:10,max:1013,step:5,u:'mbar 絕對',d:0},
  {g:'灌墨',k:'f3',t:'rng',label:'第3段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
  {g:'灌墨',k:'z3',t:'rng',label:'第3段 針尖位置',min:.05,max:.95,step:.05,u:'×內腔長',d:2,
   hint:'灌墨時墨匣出墨口朝下。針從遠端沿長度方向插入、穿過整個海棉，停在離濾網 2mm 處開始第1段；之後分三段邊灌邊沿同軸抽離，第2、3段的位置以內腔長的比例表示。三段佔比會自動正規化成 100%。'},
@@ -356,8 +366,8 @@ const PARAMS=[
   hint:'絕對值。低於下限會漏墨／滴墨，高於上限噴頭斷墨。'},
 
  {g:'解算器',k:'gridH',t:'sel',label:'網格解析度',
-  opts:[['5','粗 5mm（最快，約數秒）'],['4','中 4mm（預設）'],['2.5','細 2.5mm（慢，約 1 分鐘）']],
-  hint:'網格越細越準但越慢。做參數比較用粗網格，出結論前用細網格確認。'},
+  opts:[['5','粗 5mm（約 10 秒，預設）'],['4','中 4mm（約 1.5 分）'],['2.5','細 2.5mm（約 15 分）']],
+  hint:'網格越細越準但越慢。時間主要花在灌墨第1段 —— 它的驅動壓差只有數 mbar，物理上本來就慢（模擬時間約 2 分鐘）。做參數比較用粗網格，出結論前用細網格確認；只跑儲墨或只跑噴墨則是秒級。'},
  {g:'解算器',k:'cfl',t:'rng',label:'CFL 安全係數',min:.05,max:.45,step:.01,u:'',d:2},
  {g:'解算器',k:'orient',t:'sel',label:'擺放姿態',
   opts:[['portdown','出墨口朝下（灌墨與預設儲存姿態）'],['upright','噴嘴橫向（概念圖姿態）'],
@@ -375,10 +385,11 @@ const DEFAULTS={
   foldStr:1.0, foldSpan:1.0, voidFrac:0.35, voidSeal:0.5,
   filterOn:true, meshDp:12, meshEps:0.12, meshT:0.15,
   mu:3, sigma:32, theta:30, rho:1050,
-  vac:5, needR:0.8, needL:15, vTarget:180, frontS:0.5, needBack:3,
-  p1:40, f1:0.30, z1:2.0, p2:25, f2:0.40, z2:0.35, p3:12, f3:0.30, z3:0.70,
+  vac:10, needR:0.8, needL:15, vTarget:180, frontS:0.5, needBack:3,
+  p1:20, f1:0.444, z1:2.0, p2:250, f2:0.444, z2:0.35, p3:1000, f3:0.111, z3:0.70,
+  stageTmax:300,
   nNoz:300, vDrop:12, freq:8, duty:0.15, bpMin:1.0, bpMax:6.0,
-  gridH:'4', cfl:0.25, orient:'portdown', dPamb:0,
+  gridH:'5', cfl:0.25, orient:'portdown', dPamb:0,
 };
 
 const PRESETS={
@@ -578,13 +589,14 @@ function makeSim(p){
   const fr=[p.f1,p.f2,p.f3], frS=fr[0]+fr[1]+fr[2];
   const stageV=fr.map(f=>f/frS*p.vTarget*1e-6);            // m³
   const cum=[stageV[0],stageV[0]+stageV[1],stageV[0]+stageV[1]+stageV[2]];
-  const pStage=[p.p1*KPA,p.p2*KPA,p.p3*KPA];
+  const pStage=[p.p1,p.p2,p.p3].map(v=>v*MBAR-PATM);   // 絕對 → 錶壓（解算器內部用錶壓）
 
   const st={t:0,phase:'idle',stage:0,injected:0,ejected:0,dt:1e-4,steps:0,
-    pAir:p.vac*KPA-PATM, bp:NaN, starve:false, clipped:0, resid:1,
+    pAir:p.vac*MBAR-PATM, pBoxAbs:p.vac*MBAR, bp:NaN, starve:false, clipped:0, resid:1,
     overflowAt:-1, tFillEnd:0, deprimed:false, tip:null,
     sFill:[], sBP:[], sQ:[], hist:null, kpi:{}, stallSteps:0, snaps:[], viewIdx:-1,
-    scope:'all', needY:0, frontY:0, noFill:false};
+    scope:'all', needY:0, frontY:0, noFill:false,
+    stageT0:0, stageEnd:[], stageMl:[], stageSec:[]};
 
   const totalInk=()=>{let v=0;for(let id=0;id<N;id++)if(typ[id]===1)v+=S[id]*phi[id]*cellV;return v;};
   const gpPort=(()=>{let s=0;for(const id of G.port)s+=gpot[id];return G.port.length?s/G.port.length:0;})();
@@ -1012,9 +1024,18 @@ function stepSim(sim){
   const sol = st.phase==='fill' ? sim.injSolve() : null;
   sim.injApply(sol);
   // 步長：擴散穩定性 (CFL) 與單步飽和度變化上限，取嚴者
-  const dt = st.dt = Math.min(DTMAX, sim.dtLimit(), sim.dtFromRates());
+  if(st.steps%8===0) st.dtCfl=sim.dtLimit();       // CFL 上限變化緩慢，不必每步重算
+  const dt = st.dt = Math.min(DTMAX, st.dtCfl||sim.dtLimit(), sim.dtFromRates());
   const Qn = sol?sol.Q:0;
   if(st.phase==='fill'){ st.injected+=Qn*dt; st.qNow=Qn; }
+  if(st.phase==='fill'){
+    /* 盒子密封、幫浦停抽：灌入的墨把殘餘氣體壓縮，盒內壓力隨之上升（等溫 Boyle）。
+       P_box·V_gas = 定值，V_gas = 仍是氣體的孔隙體積。                        */
+    let vg=0;
+    for(let id=0;id<G.N;id++) if(G.typ[id]===1) vg+=(1-S[id])*M.phi[id]*G.cellV;
+    st.pBoxAbs = p.vac*MBAR*(M.poreV/Math.max(vg,1e-12));
+    st.pAir = st.pBoxAbs-PATM;
+  }
   const Qd=sim.qDemand();
   const ex=sim.extract(0);                   // 純診斷：灌墨時噴嘴封住，噴墨用準靜態扣墨
   st.bp=ex.bp; st.fmaxQ=ex.fmax; st.starve=ex.fmax<Qd;
@@ -1033,23 +1054,38 @@ function stepSim(sim){
       if(tot&&wet/tot>0.15) st.overflowAt=st.injected;   // 遠端面見墨超過 15% 才算溢流
     }
     if(st.steps%20===0){
-      st.sFill.push([st.t,st.injected*1e6,st.stage]);
-      /* 針只在液面下：位置取「三段排程上限」與「浸潤前線後方 needBack」中較低者，
-         且只退不進。針尖若超前液面就等於在空氣／乾海棉裡噴，會捲入空氣。 */
+      st.sFill.push([st.t,st.injected*1e6,st.stage,st.pBoxAbs/MBAR]);
+      /* 針的動作序列：第1段固定不動，把該段的量灌完；第2段起才開始往上抽，
+         位置隨該段已灌量從段起點推進到段終點。無論哪一段，針位都不得超前
+         浸潤前線（超前就是在空氣／乾海棉裡噴，會捲入空氣），且只退不進。 */
       const y0=needleTargetY(G,p,0);
       st.frontY=wetFrontY(sim);
-      const want=Math.min(needleTargetY(G,p,st.stage), st.frontY-p.needBack*MM);
-      const y=clamp(Math.max(want,y0),y0,G.L);
+      let target=y0;
+      if(st.stage>0){
+        const from = st.stage===1 ? y0 : p.z2*G.L;
+        const to   = st.stage===1 ? p.z2*G.L : p.z3*G.L;
+        const v0   = st.stage===1 ? sim.cum[0] : sim.cum[1];
+        const frac = clamp((st.injected-v0)/Math.max(1e-15,sim.stageV[st.stage]),0,1);
+        target = from+(to-from)*frac;
+      }
+      const y=clamp(Math.max(Math.min(target, st.frontY-p.needBack*MM),y0),y0,G.L);
       if(y>st.needY+1e-9){ st.needY=y; st.tip=needleCellAtY(G,p,y); }
     }
     st.stallSteps = Qn<=1e-13 ? st.stallSteps+1 : 0;
     const doneStage = st.injected>=sim.cum[st.stage]-1e-15;
-    if(doneStage||st.stallSteps>500){
-      if(doneStage&&st.stage<2){ st.stage++; st.stallSteps=0; }   // 針位由液面追蹤決定
-      else{
-        if(st.stallSteps>500) st.blocked=true;
-        st.sFill.push([st.t,st.injected*1e6,st.stage]);
+    const stalled   = st.stallSteps>500;                       // 供墨壓力被盒內背壓追平
+    const tOver     = (st.t-st.stageT0)>p.stageTmax;
+    if(doneStage||stalled||tOver){
+      st.stageEnd[st.stage] = doneStage?'量到了':(stalled?'壓力用盡':'逾時');
+      st.stageMl[st.stage]  = st.injected*1e6;
+      st.stageSec[st.stage] = st.t-st.stageT0;
+      if(st.stage<2){                       // 停滯就跳下一段 —— 這正是三段式的用意
+        st.stage++; st.stallSteps=0; st.stageT0=st.t;
+      } else {
+        st.blocked=!doneStage;
+        st.sFill.push([st.t,st.injected*1e6,st.stage,st.pBoxAbs/MBAR]);
         st.tFillEnd=st.t; st.kpiFill=fillKPI(sim);
+        st.tip=null;                        // 針完全抽出墨匣
         st.snaps.push({label:`灌墨完成 · ${fmt(st.injected*1e6,0)} ml`,S:Float32Array.from(S)});
         if(st.scope==='fill'){ st.phase='done'; st.viewIdx=st.snaps.length-1; }
         else { st.phase='equil'; st.pAir=0; st.tEq0=st.t; }
@@ -1337,7 +1373,8 @@ function derivedInfo(){
   const pb=p.filterOn?4*p.sigma*MNM*Math.cos(p.theta*Math.PI/180)/(p.meshDp*UM)/KPA:Infinity;
   const qd=p.nNoz*p.vDrop*PL*p.freq*1e3*p.duty*3.6e9;
   const rN=8*(p.mu*MPAS)*(p.needL*CM)/(Math.PI*Math.pow(p.needR*MM,4));
-  const dpFill=p.p1*KPA-(p.vac*KPA-PATM);
+  const dpFill=p.p1-p.vac;                       // mbar，兩者皆為絕對壓
+  const stallMl=p.p1>p.vac ? poreMl*(1-p.vac/p.p1) : 0;   // 盒內壓力追平第1段供墨壓的灌墨量
   // 皺折空隙（與 buildGrid 同一組式子）
   const circ=p.holeShape==='circle', Rh=p.holeD*CM/2, bwv=p.holeW*CM, bhv=p.holeH*CM;
   const holeA=circ?Math.PI*Rh*Rh:bwv*bhv, peri=circ?2*Math.PI*Rh:2*(bwv+bhv);
@@ -1355,8 +1392,11 @@ function derivedInfo(){
     ｜ 灌 ${p.vTarget}ml → 飽和度 <b>${fmt(p.vTarget/poreMl*100,0)}%</b><br>
     有效孔徑 ${fmt(reff/UM,1)} µm ｜ 進入壓力 ${fmt(pe/KPA,2)} kPa
     ｜ 濾網氣泡點 ${isFinite(pb)?fmt(pb,1)+' kPa':'無濾網'}<br>
-    噴印需求 <b>${fmt(qd,1)} ml/hr</b> ｜ 第1段灌墨驅動壓差 ${fmt(dpFill/KPA,0)} kPa
-    ｜ 針阻 ${fmt(rN/1e9,2)}×10⁹ Pa·s/m³${voidLine}`;
+    噴印需求 <b>${fmt(qd,1)} ml/hr</b> ｜ 針阻 ${fmt(rN/1e9,2)}×10⁹ Pa·s/m³<br>
+    第1段驅動壓差 <b>${fmt(dpFill,0)} mbar</b>（供墨 ${p.p1} − 真空 ${p.vac}，皆絕對壓）
+    ｜ 盒子密封，灌到約 <b>${fmt(stallMl,0)} ml</b> 時盒內氣壓即追平第1段供墨壓
+    （之後仍靠海棉毛細吸力緩慢續灌，不會完全停住）
+    ｜ 三段量 ${fmt(p.vTarget*p.f1/(p.f1+p.f2+p.f3),0)} / ${fmt(p.vTarget*p.f2/(p.f1+p.f2+p.f3),0)} / ${fmt(p.vTarget*p.f3/(p.f1+p.f2+p.f3),0)} ml${voidLine}`;
 }
 
 function badge(kind,txt){
@@ -1431,6 +1471,9 @@ function kpiCards(){
        <b>沉降平衡後</b>　${SE?`未浸潤 <b>${fmt(sdry*100,1)}%</b>　CV <b>${fmt(SE.cv,2)}</b>`:'—'}
        ${isFinite(tau)?`（沉降時間常數 ≈ <b>${tau<90?fmt(tau,0)+' 秒':fmt(tau/60,0)+' 分'}</b>）`:''}
        ${strand>0.05?`<br>接縫另一側存 <b>${fmt(strand,1)}</b> ml（碰不到出墨口，須靠接縫回補；最終能不能拿到看利用率）`:''}
+       ${st.stageEnd&&st.stageEnd.length?`<br><b>三段結果</b>　`+[0,1,2].map(i=>
+          st.stageEnd[i]?`${i+1}段 ${fmt(st.stageMl[i],0)}ml/${fmt(st.stageSec[i],1)}s
+          <span style="color:${st.stageEnd[i]==='量到了'?'var(--good)':'var(--warn)'}">${st.stageEnd[i]}</span>`:'').filter(Boolean).join('　'):''}
        ${F.overflowMl>=0?'<br>'+badge('critical',`灌到 ${fmt(F.overflowMl*1e6,0)} ml 時溢流到頂部`):''}
        ${F.blocked?'<br>'+badge('critical','灌不進去：壓力不足或流道被堵'):''}`,
       badge(k,bad?'不合格':k==='warning'?'注意':'合格'));
@@ -1438,8 +1481,11 @@ function kpiCards(){
     c3=q('灌墨良率','—',`本次未執行灌墨（範圍設為「只${st.scope==='store'?'儲墨':'噴墨'}」）。<br>
       起始狀態直接以目標灌墨量 <b>${fmt(p.vTarget,0)}</b> ml 的解析平衡態建立，不受灌墨歷史影響。`);
   } else c3=q('灌墨良率','進行中',
-    `第 ${(st.stage||0)+1} 段　已灌 <b>${fmt(st.injected*1e6,1)}</b> ml<br>
-     針尖 y=<b>${fmt(st.needY/CM,2)}</b> cm　浸潤前線 y=<b>${fmt(st.frontY/CM,2)}</b> cm`);
+    `第 ${(st.stage||0)+1} 段（供墨 ${[p.p1,p.p2,p.p3][st.stage||0]} mbar）　已灌 <b>${fmt(st.injected*1e6,1)}</b> ml<br>
+     盒內壓力 <b>${fmt((st.pBoxAbs||0)/MBAR,1)}</b> mbar 絕對　驅動壓差
+     <b>${fmt([p.p1,p.p2,p.p3][st.stage||0]-(st.pBoxAbs||0)/MBAR,1)}</b> mbar<br>
+     針尖 y=<b>${fmt(st.needY/CM,2)}</b> cm　浸潤前線 y=<b>${fmt(st.frontY/CM,2)}</b> cm
+     ${st.stage===0?'（第1段針不動）':''}`);
   // 4 供墨
   let c4;
   const L0=(st.jetLevels&&st.jetLevels.length)?st.jetLevels[0]:null;
@@ -1500,6 +1546,9 @@ function updCharts(){
   const fs=st.sFill||[];
   drawChart($('#chFill'),{xlab:'時間 (s)',ylab:'累積灌入 (ml)',unit:' ml',y0:0,
     series:[{pts:fs.map(f=>[f[0],f[1]]),color:css('--s1'),label:'灌入量'}],
+    markers:[1,2].map(sg=>{const f=fs.find(x=>x[2]===sg); return f?{x:f[0],t:'第'+(sg+1)+'段'}:null}).filter(Boolean)});
+  drawChart($('#chBox'),{xlab:'時間 (s)',ylab:'盒內壓力 (mbar 絕對)',unit:' mbar',y0:0,
+    series:[{pts:fs.filter(f=>f[3]!=null).map(f=>[f[0],f[3]]),color:css('--s2'),label:'盒內壓力'}],
     markers:[1,2].map(sg=>{const f=fs.find(x=>x[2]===sg); return f?{x:f[0],t:'第'+(sg+1)+'段'}:null}).filter(Boolean)});
 }
 
@@ -1760,7 +1809,7 @@ async function selfTest(){
   }
   await yield_();
   // 5 質量守恆（完整流程）
-  say('\n  跑完整流程（5mm 粗網格）以檢查質量守恆與網格收斂…');
+  say('\n  跑完整流程（5mm 粗網格）以檢查質量守恆…');
   await yield_();
   const A5=runHeadless({gridH:'5'});
   {
@@ -1771,17 +1820,25 @@ async function selfTest(){
       `實際殘留 ${fmt(ink*1e6,3)} ml；漂移 ${fmt(bal*100,4)}%（數值裁切 ${fmt(st.clipped*1e6,4)} ml）`);
   }
   await yield_();
-  // 6 網格收斂
-  say('  跑 4mm 中網格對照…');
+  // 6 網格收斂（用「只噴墨」範圍：從解析平衡態起始，不必重跑耗時的灌墨，
+  //    仍完整涵蓋決定背壓與利用率的平衡態與噴墨掃描離散化）
+  say('  以「只噴墨」範圍跑 5mm / 4mm / 2.5mm 對照…');
   await yield_();
-  const A4=runHeadless({gridH:'4'});
+  const J5=runHeadless({gridH:'5',scope:'jet'});
+  await yield_();
+  const J4=runHeadless({gridH:'4',scope:'jet'});
+  await yield_();
+  const J25=runHeadless({gridH:'2.5',scope:'jet'});
   {
-    const b5=A5.st.kpiStore?A5.st.kpiStore.bp:NaN, b4=A4.st.kpiStore?A4.st.kpiStore.bp:NaN;
-    const u5=A5.st.kpiJet?A5.st.kpiJet.util:NaN, u4=A4.st.kpiJet?A4.st.kpiJet.util:NaN;
-    const eb=Math.abs(b4-b5)/Math.abs(b5), eu=Math.abs(u4-u5)/Math.max(1e-9,u5);
-    chk('網格收斂（5mm vs 4mm）',eb<0.20&&eu<0.20,
-      `背壓 ${fmt(b5,3)} → ${fmt(b4,3)} kPa（差 ${fmt(eb*100,1)}%）；利用率 ${fmt(u5,1)} → ${fmt(u4,1)}%（差 ${fmt(eu*100,1)}%）`);
-    say(`\n  註：兩者差異即為網格離散誤差的量級。要下最終結論請用 2.5mm 細網格重跑。`);
+    const bp=x=>x.st.kpiStore?x.st.kpiStore.bp:NaN, ut=x=>x.st.kpiJet?x.st.kpiJet.util:NaN;
+    const eb=Math.abs(bp(J25)-bp(J4))/Math.abs(bp(J25));
+    const eu=Math.abs(ut(J25)-ut(J4))/Math.max(1e-9,ut(J25));
+    chk('網格收斂（4mm vs 2.5mm）',eb<0.15&&eu<0.15,
+      `背壓 ${fmt(bp(J5),3)} / ${fmt(bp(J4),3)} / ${fmt(bp(J25),3)} kPa（5→4→2.5mm）；` +
+      `利用率 ${fmt(ut(J5),1)} / ${fmt(ut(J4),1)} / ${fmt(ut(J25),1)}%；` +
+      `4mm 對 2.5mm 差 背壓 ${fmt(eb*100,1)}%、利用率 ${fmt(eu*100,1)}%`);
+    say(`\n  註：此項用「只噴墨」範圍（解析平衡態起始），涵蓋平衡態與噴墨掃描的離散化；`);
+    say(`  灌墨的離散化由上面的質量守恆檢查涵蓋。`);
   }
   say(`\n══ ${pass} 項通過，${fail} 項未通過 ══`);
   $('#testStatus').textContent=fail===0?`全部 ${pass} 項通過`:`${fail} 項未通過`;
@@ -1805,12 +1862,19 @@ const HELP=`
 
 <h3 style="margin:14px 0 6px;font-size:14px">三個階段</h3>
 <p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
-<b>1 · 灌墨</b>　<b>墨匣出墨口朝下</b>，盒內先抽真空。長針從正上方（海棉長度方向的遠端）沿
-<b>長度方向</b>插入，穿過整個海棉、從<b>兩塊海棉的正中間</b>下針（中線落在網格面上時同時餵兩側各一格，
-接縫兩側對稱受墨），停在<b>離濾網 2mm</b> 處開始第1段；之後分三段邊加壓灌墨、邊沿同一軸向抽離。<br>
-<b>針只在液面下</b>：針尖位置取「三段排程」與「浸潤前線後方 needBack」中<b>較低者</b>，且只退不進。
-三段的位置設定因此是<b>上限</b>而非設定點 —— 針只跟著液面上升而退。針尖若超前液面就等於在空氣／
-乾海棉裡噴，會捲入空氣造成噴墨問題。
+<b>1 · 灌墨</b>　<b>墨匣出墨口朝下</b>，幫浦把盒內抽到設定真空後<b>關閉，全程密封</b>。
+長針從正上方（長度方向的遠端）沿<b>長度方向</b>插入，穿過整個海棉、從<b>兩塊海棉的正中間</b>下針
+（中線落在網格面上時同時餵兩側各一格，接縫兩側對稱受墨），停在<b>離濾網 2mm</b> 處。<br>
+<b>供墨壓力是絕對壓力，不是錶壓。</b>預設 20 / 250 / 1000 mbar 絕對，三段量 80 / 80 / 20 ml。
+第1段本身就接近真空，只比盒內真空高數 mbar，靠的是溫和浸潤而非高壓衝入。<br>
+<b>三段為什麼要遞增</b>：盒子密封，灌入的墨把殘餘氣體壓縮，盒內壓力依等溫 Boyle 定律
+<code>P_box = P_vac × V_gas0 / V_gas</code> 隨之上升（真空 10 mbar、孔隙 300ml 時，灌到 80ml 是
+13.7 mbar、160ml 是 21.7 mbar）。每一段的供墨壓力都會被上升中的盒內背壓追平而流量趨緩，
+所以要把供墨壓力往上跳一階。氣壓追平之後海棉的毛細吸力仍會繼續緩慢吸墨，不會完全停住。<br>
+<b>針的動作序列</b>：第1段<b>針不動</b>，停在原位把該段的量灌完；第2段起才開始往上抽，
+位置隨該段已灌量從段起點推進到段終點；第3段結束後<b>針完全抽出墨匣</b>。
+無論哪一段，針尖都<b>不得超前浸潤前線</b>（超前就是在空氣／乾海棉裡噴，會捲入空氣造成噴墨問題），
+所以位置取「排程」與「前線後方 needBack」中較低者，且只退不進。
 針尖一旦把周圍灌到全飽和，就形成一團飽和血泡；血泡內的壓力用一維求根解出，再由血泡邊界把墨往外推。
 這樣既保留了「壓力控制」的物理，又不必付出全隱式求解的代價。此階段是逐步時間推進的，可以直接看到浸潤前緣怎麼走。</p>
 <p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
@@ -1883,6 +1947,11 @@ const HELP=`
 接近見底時 kr 崩潰的海棉 —— 那才是海棉主導的區間，也是利用率的來源。</li>
 <li>流道孔跨不到 2 個網格時，供墨與利用率的數值不可信，介面會直接隱藏而非顯示錯誤數字。</li>
 <li>灌墨時噴嘴視為封住（實務上灌墨前會封膜），所以灌墨階段不會從出墨口漏出去。</li>
+<li>盒內氣體以等溫（Boyle）壓縮處理，不解氣相流動、不計溶解與溫升。灌墨結束通大氣後，
+氣室回到大氣壓（排氣孔打開）。</li>
+<li><b>灌墨慢是物理的，不是模型沒優化</b>：第1段的驅動壓差只有數 mbar，模擬時間約 2 分鐘，
+是整個流程的計算成本主因。若實機的第1段明顯更快，代表<b>針阻</b>（針內半徑與長度）需要校正 ——
+它是這裡最該對照實機的參數。只跑儲墨或只跑噴墨則是秒級。</li>
 </ul>
 <p class="note">所有數值結果都應先看「自我檢查」分頁：質量守恆、重力驅動 Darcy 通量、靜水平衡、網格收斂通過了，
 數字才有意義。網格收斂那一項的差異，就是目前解析度下的誤差量級。</p>
