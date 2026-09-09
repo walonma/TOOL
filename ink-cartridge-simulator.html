@@ -82,6 +82,14 @@ details.grp[open]>summary::before{transform:rotate(90deg)}
 .viewbox h3 span{font-weight:400; color:var(--ink-muted); font-size:11px}
 canvas{display:block; width:100%; height:auto; border-radius:4px}
 .ctl{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px}
+.fillnow{display:flex; align-items:baseline; gap:8px; flex-wrap:wrap;
+  margin:0 0 10px; padding:8px 12px; background:var(--grid); border-radius:8px}
+.fillnow .lab{font-size:12px; color:var(--ink-2)}
+.fillnow .big{font-size:26px; font-weight:600; color:var(--s1); line-height:1.1;
+  font-variant-numeric:tabular-nums}
+.fillnow .unit{font-size:13px; color:var(--ink-2); margin-left:-2px}
+.fillnow .sub{font-size:12px; color:var(--ink-2); margin-left:auto;
+  text-align:right; font-variant-numeric:tabular-nums}
 .ctl .grow{flex:1; min-width:120px}
 .phasebar{display:flex; gap:2px; margin-bottom:10px; background:var(--grid); padding:2px; border-radius:8px}
 .phasebar div{flex:1; text-align:center; font-size:12px; padding:5px 4px; border-radius:6px;
@@ -169,6 +177,12 @@ pre.log{font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; background:va
         <input type="range" id="speed" min="1" max="60" value="18" style="width:90px;accent-color:var(--s1)">
         <span class="grow" style="text-align:right;font-size:12px;color:var(--ink-2);
           font-variant-numeric:tabular-nums" id="simstatus">就緒</span>
+      </div>
+
+      <div class="fillnow">
+        <span class="lab">目前灌墨量</span>
+        <span class="big" id="fnMl">—</span><span class="unit">ml</span>
+        <span class="sub" id="fnSub"></span>
       </div>
 
       <div class="viewgrid">
@@ -345,16 +359,18 @@ const PARAMS=[
   hint:'絕對壓力，不是錶壓。第1段本身就接近真空，只比盒內真空高一點點，靠的是溫和浸潤而非高壓衝入。'},
  {g:'灌墨',k:'f1',t:'rng',label:'第1段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
  {g:'灌墨',k:'z1',t:'rng',label:'第1段 針尖距濾網',min:0,max:20,step:.5,u:'mm',d:1,
-  hint:'第1段針固定不動，停在這個位置把該段的量灌完，之後才開始往上抽。'},
+  hint:'第1段針固定不動，停在這個位置把該段的量灌完；要等第1段的容積達標後針才開始往上抽。'},
+ {g:'灌墨',k:'needV',t:'rng',label:'抽針上升速度',min:.1,max:10,step:.1,u:'mm/s',d:1,
+  hint:'灌墨時墨匣出墨口朝下。針從遠端沿長度方向插入、穿過整個海棉，停在離濾網 z1 處灌完第1段；'+
+       '第1段容積達標後就以這個速度定速上升，一路到灌墨結束，再完全抽出墨匣。'+
+       '速度只是「目標」 —— 針尖不得超前浸潤前線，被液面擋住時就停著等液面前進。'},
  {g:'灌墨',k:'stageTmax',t:'rng',label:'每段模擬時間上限',min:20,max:600,step:10,u:'s',d:0,
   hint:'某段的驅動壓差趨近於零時流量會無限慢，用時間上限強制跳段，避免模擬卡住。'},
  {g:'灌墨',k:'p2',t:'rng',label:'第2段 供墨壓力',min:10,max:1013,step:5,u:'mbar 絕對',d:0},
  {g:'灌墨',k:'f2',t:'rng',label:'第2段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
- {g:'灌墨',k:'z2',t:'rng',label:'第2段 針尖位置',min:.05,max:.95,step:.05,u:'×內腔長',d:2},
  {g:'灌墨',k:'p3',t:'rng',label:'第3段 供墨壓力',min:10,max:1013,step:5,u:'mbar 絕對',d:0},
- {g:'灌墨',k:'f3',t:'rng',label:'第3段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2},
- {g:'灌墨',k:'z3',t:'rng',label:'第3段 針尖位置',min:.05,max:.95,step:.05,u:'×內腔長',d:2,
-  hint:'灌墨時墨匣出墨口朝下。針從遠端沿長度方向插入、穿過整個海棉，停在離濾網 2mm 處開始第1段；之後分三段邊灌邊沿同軸抽離，第2、3段的位置以內腔長的比例表示。三段佔比會自動正規化成 100%。'},
+ {g:'灌墨',k:'f3',t:'rng',label:'第3段 容量佔比',min:.05,max:.8,step:.05,u:'',d:2,
+  hint:'三段佔比會自動正規化成 100%，右側同時顯示換算後的 ml。'},
 
  {g:'噴墨',k:'nNoz',t:'rng',label:'噴孔數',min:50,max:600,step:10,u:'孔',d:0},
  {g:'噴墨',k:'vDrop',t:'rng',label:'單點墨滴體積',min:2,max:60,step:1,u:'pl',d:0},
@@ -386,7 +402,7 @@ const DEFAULTS={
   filterOn:true, meshDp:12, meshEps:0.12, meshT:0.15,
   mu:3, sigma:32, theta:30, rho:1050,
   vac:10, needR:0.8, needL:15, vTarget:180, frontS:0.5, needBack:3,
-  p1:20, f1:0.444, z1:2.0, p2:250, f2:0.444, z2:0.35, p3:1000, f3:0.111, z3:0.70,
+  p1:20, f1:0.444, z1:2.0, needV:1.5, p2:250, f2:0.444, p3:1000, f3:0.111,
   stageTmax:300,
   nNoz:300, vDrop:12, freq:8, duty:0.15, bpMin:1.0, bpMax:6.0,
   gridH:'5', cfl:0.25, orient:'portdown', dPamb:0,
@@ -531,12 +547,11 @@ function buildProps(G,p){
 }
 
 /* 針尖。灌墨時墨匣出墨口朝下，針從遠端 (y=L) 沿長度方向插入，
-   穿過整個海棉停在離濾網 z1 處，再分三段邊灌邊沿同軸抽離。
+   穿過整個海棉停在離濾網 z1 處灌完第1段，之後定速沿同軸抽離。
    針走在左右兩塊海棉的正中間：若中線落在網格面上就同時餵兩側各一格，
    接縫兩側對稱受墨，接縫參數的影響才只反映在橫向擴散上。          */
-function needleTargetY(G,p,stage){
-  const filterY=G.bossL+(p.filterOn?p.meshT*MM:0);
-  return stage===0 ? filterY+p.z1*MM : (stage===1 ? p.z2*G.L : p.z3*G.L);
+function needleStartY(G,p){
+  return G.bossL+(p.filterOn?p.meshT*MM:0)+p.z1*MM;
 }
 function needleCellAtY(G,p,y){
   const {h,nx,ny,nz,typ,hz}=G;
@@ -555,7 +570,6 @@ function needleCellAtY(G,p,y){
   for(let id=0;id<G.N;id++) if(typ[id]===1) return {ids:[id],i:0,j:0,k:0,y:h*.5};
   return null;
 }
-const needleCell=(G,p,stage)=>needleCellAtY(G,p,needleTargetY(G,p,stage));
 /* 浸潤前線：從出墨端往遠端掃，橫截面平均飽和度仍達標的最遠位置 */
 function wetFrontY(sim){
   const {G,S,p}=sim, {nx,ny,nz,typ,h}=G;
@@ -595,7 +609,7 @@ function makeSim(p){
     pAir:p.vac*MBAR-PATM, pBoxAbs:p.vac*MBAR, bp:NaN, starve:false, clipped:0, resid:1,
     overflowAt:-1, tFillEnd:0, deprimed:false, tip:null,
     sFill:[], sBP:[], sQ:[], hist:null, kpi:{}, stallSteps:0, snaps:[], viewIdx:-1,
-    scope:'all', needY:0, frontY:0, noFill:false,
+    scope:'all', needY:0, needT:0, frontY:0, noFill:false,
     stageT0:0, stageEnd:[], stageMl:[], stageSec:[]};
 
   const totalInk=()=>{let v=0;for(let id=0;id<N;id++)if(typ[id]===1)v+=S[id]*phi[id]*cellV;return v;};
@@ -1055,21 +1069,18 @@ function stepSim(sim){
     }
     if(st.steps%20===0){
       st.sFill.push([st.t,st.injected*1e6,st.stage,st.pBoxAbs/MBAR]);
-      /* 針的動作序列：第1段固定不動，把該段的量灌完；第2段起才開始往上抽，
-         位置隨該段已灌量從段起點推進到段終點。無論哪一段，針位都不得超前
-         浸潤前線（超前就是在空氣／乾海棉裡噴，會捲入空氣），且只退不進。 */
-      const y0=needleTargetY(G,p,0);
+      /* 針的動作序列：第1段固定不動，把該段的量灌完；容積一達標（st.stage>0）
+         就以 needV 定速上升，一路到灌墨結束。這個區塊每 20 步才跑一次、dt 又是
+         變動的，所以位移必須對「模擬時間」積分，不能每次加固定增量。
+         定速只是目標 —— 針位不得超前浸潤前線（超前就是在空氣／乾海棉裡噴，
+         會捲入空氣），被液面擋住的時間也不會事後補回來（機台同樣不會加速），
+         且只退不進。 */
+      const y0=needleStartY(G,p);
       st.frontY=wetFrontY(sim);
-      let target=y0;
-      if(st.stage>0){
-        const from = st.stage===1 ? y0 : p.z2*G.L;
-        const to   = st.stage===1 ? p.z2*G.L : p.z3*G.L;
-        const v0   = st.stage===1 ? sim.cum[0] : sim.cum[1];
-        const frac = clamp((st.injected-v0)/Math.max(1e-15,sim.stageV[st.stage]),0,1);
-        target = from+(to-from)*frac;
-      }
+      const dtN=Math.max(0,st.t-st.needT); st.needT=st.t;
+      const target = st.stage>0 ? st.needY+p.needV*MM*dtN : y0;
       const y=clamp(Math.max(Math.min(target, st.frontY-p.needBack*MM),y0),y0,G.L);
-      if(y>st.needY+1e-9){ st.needY=y; st.tip=needleCellAtY(G,p,y); }
+      if(y>st.needY+1e-12){ st.needY=y; st.tip=needleCellAtY(G,p,y); }
     }
     st.stallSteps = Qn<=1e-13 ? st.stallSteps+1 : 0;
     const doneStage = st.injected>=sim.cum[st.stage]-1e-15;
@@ -1485,7 +1496,9 @@ function kpiCards(){
      盒內壓力 <b>${fmt((st.pBoxAbs||0)/MBAR,1)}</b> mbar 絕對　驅動壓差
      <b>${fmt([p.p1,p.p2,p.p3][st.stage||0]-(st.pBoxAbs||0)/MBAR,1)}</b> mbar<br>
      針尖 y=<b>${fmt(st.needY/CM,2)}</b> cm　浸潤前線 y=<b>${fmt(st.frontY/CM,2)}</b> cm
-     ${st.stage===0?'（第1段針不動）':''}`);
+     ${st.stage===0?'（第1段針不動）'
+        :(st.needY>=st.frontY-p.needBack*MM-1e-9
+          ?`（被液面擋住，等前線前進）`:`（定速上升 ${fmt(p.needV,1)} mm/s）`)}`);
   // 4 供墨
   let c4;
   const L0=(st.jetLevels&&st.jetLevels.length)?st.jetLevels[0]:null;
@@ -1599,6 +1612,27 @@ function renderAll(){
     ? `完成 · ${st.steps.toLocaleString()} 步 · 模擬 ${fmt(st.t,2)}s`
     : st.phase==='idle' ? '就緒'
     : `${{fill:'灌墨',equil:'再平衡',jet:'噴墨掃描'}[st.phase]} · ${st.steps.toLocaleString()} 步 · dt=${st.dt.toExponential(1)}s`;
+  updFillNow(st);
+}
+/* 動畫圖上方的即時灌墨量 */
+function updFillNow(st){
+  const ml=$('#fnMl'), sub=$('#fnSub');
+  if(st.noFill){
+    ml.textContent=fmt(P.vTarget,1);
+    sub.textContent='未執行灌墨 · 直接以目標量的解析平衡態起始';
+  } else if(st.phase==='idle'&&st.injected<=0){
+    ml.textContent='—'; sub.textContent='';
+  } else if(st.phase==='fill'){
+    const i=st.stage||0;
+    ml.textContent=fmt(st.injected*1e6,1);
+    sub.textContent=`／目標 ${fmt(P.vTarget,0)} ml　第 ${i+1} 段 ${[P.p1,P.p2,P.p3][i]} mbar 絕對　`+
+      `盒內 ${fmt((st.pBoxAbs||0)/MBAR,1)} mbar　`+
+      `針尖 ${fmt(st.needY/CM,2)} / 液面 ${fmt(st.frontY/CM,2)} cm`;
+  } else {
+    ml.textContent=fmt(st.injected*1e6,1);
+    sub.textContent=`灌墨完成 · 耗時 ${fmt(st.tFillEnd,1)} s`+
+      (st.blocked?' · 未達目標量':'');
+  }
 }
 
 /* ── 執行控制 ─────────────────────────────────────────────────────────── */
@@ -1614,7 +1648,7 @@ function resetSim(){
 function beginScope(sim,pp,scope){
   const st=sim.st; st.scope=scope||'all';
   if(st.scope==='all'||st.scope==='fill'){
-    st.needY=needleTargetY(sim.G,pp,0);
+    st.needY=needleStartY(sim.G,pp); st.needT=st.t;
     st.tip=needleCellAtY(sim.G,pp,st.needY);
     st.phase='fill';
   } else {                                   // 只儲墨／只噴墨：從解析平衡態起始
@@ -1871,10 +1905,12 @@ const HELP=`
 <code>P_box = P_vac × V_gas0 / V_gas</code> 隨之上升（真空 10 mbar、孔隙 300ml 時，灌到 80ml 是
 13.7 mbar、160ml 是 21.7 mbar）。每一段的供墨壓力都會被上升中的盒內背壓追平而流量趨緩，
 所以要把供墨壓力往上跳一階。氣壓追平之後海棉的毛細吸力仍會繼續緩慢吸墨，不會完全停住。<br>
-<b>針的動作序列</b>：第1段<b>針不動</b>，停在原位把該段的量灌完；第2段起才開始往上抽，
-位置隨該段已灌量從段起點推進到段終點；第3段結束後<b>針完全抽出墨匣</b>。
-無論哪一段，針尖都<b>不得超前浸潤前線</b>（超前就是在空氣／乾海棉裡噴，會捲入空氣造成噴墨問題），
-所以位置取「排程」與「前線後方 needBack」中較低者，且只退不進。
+<b>針的動作序列</b>：第1段<b>針不動</b>，停在離濾網 <code>z1</code> 處把該段的量灌完；
+<b>第1段容積一達標，針就以 <code>needV</code>（mm/s）定速緩慢上升</b>，一路到灌墨結束，
+之後<b>完全抽出墨匣</b>。定速只是「目標」 —— 針尖<b>不得超前浸潤前線</b>
+（超前就是在空氣／乾海棉裡噴，會捲入空氣造成噴墨問題），所以實際位置取
+「定速目標」與「前線後方 <code>needBack</code>」中較低者，且只退不進；被液面擋住時針就停著等液面前進，
+等待的時間也不會事後補回來（機台的抽針馬達同樣不會為了追進度加速）。
 針尖一旦把周圍灌到全飽和，就形成一團飽和血泡；血泡內的壓力用一維求根解出，再由血泡邊界把墨往外推。
 這樣既保留了「壓力控制」的物理，又不必付出全隱式求解的代價。此階段是逐步時間推進的，可以直接看到浸潤前緣怎麼走。</p>
 <p style="margin:0 0 6px;color:var(--ink-2);line-height:1.7">
