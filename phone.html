@@ -1,0 +1,2049 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>即時電話翻譯客服助手</title>
+<style>
+  /* 配色與基本元件沿用同目錄的 index.html（即時電影中文配音），保持兩個工具外觀一致 */
+  :root{
+    --bg:#0d1117; --panel:#161b22; --line:#262d38;
+    --fg:#e8edf4; --dim:#8b98a9; --accent:#4da3ff;
+    --ok:#3fb950; --warn:#e3b341; --err:#f85149;
+    --me:#2b4a6b; --agent:#1f2a35;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+
+  header{
+    flex:0 0 auto; display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel);
+  }
+  header h1{font-size:15px; margin:0; font-weight:600; letter-spacing:.5px; white-space:nowrap}
+  .dot{width:9px;height:9px;border-radius:50%;background:#4b5563;flex:0 0 auto}
+  .dot.on{background:var(--ok); box-shadow:0 0 8px var(--ok)}
+  .dot.busy{background:var(--warn)}
+  .dot.err{background:var(--err)}
+  .spacer{flex:1}
+  #timer{font-variant-numeric:tabular-nums; font-size:13px; color:var(--dim); min-width:52px}
+
+  button{
+    font:inherit; font-size:14px; color:var(--fg); background:#21262d;
+    border:1px solid var(--line); border-radius:8px; padding:8px 14px; cursor:pointer;
+  }
+  button:hover:not(:disabled){background:#2d333b}
+  button:disabled{opacity:.45; cursor:not-allowed}
+  button.primary{background:var(--accent); border-color:var(--accent); color:#07121f; font-weight:700}
+  button.primary.stop{background:var(--err); border-color:var(--err); color:#fff}
+  button.small{font-size:12px; padding:4px 9px; border-radius:6px}
+
+  input[type=text],input[type=password],input[type=date],select,textarea{
+    font:inherit; font-size:14px; color:var(--fg); background:#0d1117;
+    border:1px solid var(--line); border-radius:8px; padding:9px 11px; width:100%;
+  }
+  textarea{resize:none; line-height:1.6}
+  input[type=range]{width:100%}
+
+  /* ---- 紅色阻斷橫幅（例如系統沒有裝該語言的語音） ---- */
+  #blockBar{
+    flex:0 0 auto; display:none; gap:8px; align-items:flex-start;
+    padding:10px 16px; background:#3a1518; border-bottom:1px solid #6b2229;
+    color:#ffb4ab; font-size:13px; line-height:1.7;
+  }
+  #blockBar.show{display:flex}
+  #restoreBar{
+    display:none; gap:10px; align-items:center; flex-wrap:wrap;
+    padding:8px 12px; margin-bottom:10px; border-radius:8px;
+    background:#1d2b18; border:1px solid #2f5226; color:#9ae6a0; font-size:13px;
+  }
+  #restoreBar.show{display:flex}
+
+  /* ---- 主版面：左案件資訊、右通話 ---- */
+  main{flex:1 1 auto; display:grid; grid-template-columns:320px 1fr; min-height:0}
+
+  #casePanel{
+    border-right:1px solid var(--line); background:var(--panel);
+    display:flex; flex-direction:column; min-height:0;
+  }
+  #casePanel .head{
+    padding:10px 14px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600;
+  }
+  #caseBody{flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:12px}
+  #casePanel.collapsed #caseBody{display:none}
+  .field{display:flex; flex-direction:column; gap:5px}
+  .field label{font-size:12px; color:var(--dim)}
+  .field small{font-size:11.5px; color:#6b7684; line-height:1.6}
+  .chips{display:flex; flex-wrap:wrap; gap:6px}
+  .chip{
+    font-size:12px; padding:4px 9px; border-radius:999px; cursor:pointer;
+    background:#21262d; border:1px solid var(--line); color:var(--fg);
+    max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .chip:hover{background:#2d333b; border-color:var(--accent)}
+  .divider{height:1px; background:var(--line)}
+
+  /* ---- 通話區 ---- */
+  #callArea{display:flex; flex-direction:column; min-height:0}
+  #logWrap{flex:1 1 auto; overflow:auto; padding:16px 18px; display:flex; flex-direction:column}
+  #log{display:flex; flex-direction:column; gap:12px}
+
+  .entry{display:flex; flex-direction:column; gap:3px; max-width:min(640px,86%)}
+  .entry.agent{align-self:flex-start}
+  .entry.me{align-self:flex-end; align-items:flex-end; text-align:right}
+  .entry .meta{font-size:11px; color:var(--dim); display:flex; gap:7px; align-items:center}
+  .entry .badge{
+    font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px;
+    background:var(--agent); border:1px solid var(--line);
+  }
+  .entry.me .badge{background:var(--me); border-color:#37628c}
+  .entry .zh{font-size:17px; line-height:1.55; word-break:break-word;
+    background:var(--agent); border:1px solid var(--line); border-radius:10px; padding:9px 12px}
+  .entry.me .zh{background:var(--me); border-color:#37628c}
+  .entry .foreign{font-size:13px; color:var(--dim); line-height:1.55; word-break:break-word; padding:0 3px}
+  .entry .spoken{font-size:12px; color:#6b7684; line-height:1.55; word-break:break-word; padding:0 3px}
+  .entry .tools{display:flex; gap:6px; margin-top:2px}
+  .entry.pendingTr .zh{color:var(--dim); font-style:italic}
+  .entry.err .zh{border-color:var(--err); color:#ffb4ab}
+  .flag{
+    display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px;
+    background:#3a1518; border:1px solid #6b2229; color:#ffb4ab;
+  }
+  #interim{font-size:13px; color:#5c6675; font-style:italic; padding:6px 3px 0; min-height:1.4em}
+  #emptyHint{color:var(--dim); font-size:14px; line-height:2; max-width:560px; margin:auto; text-align:center}
+  #emptyHint b{color:var(--fg)}
+
+  /* ---- 輸入列 ---- */
+  #composeArea{
+    flex:0 0 auto; border-top:1px solid var(--line); background:var(--panel);
+    padding:10px 14px; display:flex; flex-direction:column; gap:8px;
+  }
+  .composeRow{display:flex; gap:10px; align-items:stretch}
+  .composeRow textarea{flex:1; min-height:62px; max-height:160px}
+  .composeBtns{display:flex; flex-direction:column; gap:6px; width:132px; flex:0 0 auto}
+  .composeBtns button{width:100%; padding:7px 10px; font-size:13px}
+  #btnPtt.armed{background:var(--err); border-color:var(--err); color:#fff; font-weight:700}
+  #btnPtt.arming{background:#4a3a12; border-color:var(--warn); color:var(--warn)}
+  #spellPreview{font-size:12px; color:var(--warn); line-height:1.6; word-break:break-word; min-height:1.6em}
+
+  footer{
+    flex:0 0 auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    padding:7px 16px; border-top:1px solid var(--line); background:var(--panel);
+    font-size:12px; color:var(--dim);
+  }
+  footer .pill{padding:2px 8px; border:1px solid var(--line); border-radius:6px; white-space:nowrap}
+
+  /* ---- 設定抽屜（沿用 index.html） ---- */
+  #cover{position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; z-index:10}
+  #cover.show{display:block}
+  #settings{
+    position:fixed; top:0; right:0; bottom:0; width:min(440px,100%);
+    background:var(--panel); border-left:1px solid var(--line);
+    transform:translateX(100%); transition:transform .18s ease; z-index:11;
+    display:flex; flex-direction:column;
+  }
+  #settings.show{transform:none}
+  #settings .head{padding:14px 18px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:10px; font-weight:600}
+  #settings .body{flex:1; overflow:auto; padding:18px; display:flex; flex-direction:column; gap:16px}
+  .row{display:flex; align-items:center; gap:10px}
+  .row input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+  .row label{font-size:14px; color:var(--fg)}
+  #warn{
+    background:#2a1f0a; border:1px solid #5c4415; color:#e3b341;
+    padding:10px 12px; border-radius:8px; font-size:12px; line-height:1.7;
+  }
+  #voiceNote{font-size:12px; line-height:1.7}
+  #voiceNote.bad{color:#ffb4ab}
+  #voiceNote.good{color:var(--dim)}
+
+  @media (max-width:900px){
+    main{grid-template-columns:1fr; grid-template-rows:auto 1fr}
+    #casePanel{border-right:none; border-bottom:1px solid var(--line); max-height:42vh}
+    .entry{max-width:100%}
+    .composeBtns{width:104px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>即時電話翻譯客服助手</h1>
+  <select id="langTop" style="width:auto; padding:6px 9px; font-size:13px"></select>
+  <span id="timer">00:00</span>
+  <span class="spacer"></span>
+  <button id="btnCall" class="primary">▶ 開始通話</button>
+  <button id="btnSettings">⚙ 設定</button>
+</header>
+
+<div id="blockBar"><span>⚠</span><span id="blockMsg"></span></div>
+
+<main>
+  <aside id="casePanel">
+    <div class="head">
+      <span>案件資訊</span>
+      <span class="spacer"></span>
+      <button id="btnCaseToggle" class="small">收合</button>
+    </div>
+    <div id="caseBody">
+      <div class="field">
+        <label for="cSerial">機器序號</label>
+        <input type="text" id="cSerial" placeholder="SN-8842X">
+      </div>
+      <div class="field">
+        <label for="cModel">型號</label>
+        <input type="text" id="cModel" placeholder="X-200">
+      </div>
+      <div class="field">
+        <label for="cDate">購買日期</label>
+        <input type="date" id="cDate">
+      </div>
+      <div class="field">
+        <label for="cPlatform">購買平台</label>
+        <input type="text" id="cPlatform" placeholder="Amazon.de / 官網 / 經銷商">
+      </div>
+      <div class="field">
+        <label for="cOrder">訂單編號</label>
+        <input type="text" id="cOrder" placeholder="A1234567">
+      </div>
+      <div class="field">
+        <label for="cProblem">問題描述</label>
+        <textarea id="cProblem" rows="3" placeholder="開機三分鐘後自動斷電"></textarea>
+      </div>
+      <div class="field">
+        <label for="cNotes">備註</label>
+        <textarea id="cNotes" rows="2" placeholder="前一次案件編號、已試過的排除方式…"></textarea>
+      </div>
+
+      <div class="divider"></div>
+      <div class="field">
+        <label>快速插入（點一下就填進輸入框）</label>
+        <div class="chips" id="caseChips"></div>
+        <small>序號、型號、訂單編號、日期會被標記成「一定要逐字保留」，翻譯時不會被改寫。</small>
+      </div>
+      <button id="btnClearCase" class="small">清空案件資訊</button>
+    </div>
+  </aside>
+
+  <section id="callArea">
+    <div id="logWrap">
+      <div id="restoreBar">
+        <span>上一次的通話紀錄還留著。</span>
+        <span class="spacer"></span>
+        <button id="btnRestoreKeep" class="small">繼續使用</button>
+        <button id="btnRestoreExport" class="small">匯出</button>
+        <button id="btnRestoreNew" class="small">開新通話</button>
+      </div>
+      <div id="emptyHint">
+        先按 <b>⚙ 設定</b> 填入 Anthropic API Key，選好 <b>對方語言</b>。<br>
+        用手機打給客服並<b>開擴音</b>，放在電腦旁邊，然後按 <b>▶ 開始通話</b>。<br>
+        客服講的話會翻成中文顯示在這裡；你打字或按住說話，電腦會用外文唸給對方聽。<br>
+        <b>不要戴耳機</b> —— 要唸給客服聽的外文也會跟著進耳機，電話那頭就聽不到了。
+      </div>
+      <div id="log"></div>
+      <div id="interim"></div>
+    </div>
+
+    <div id="composeArea">
+      <div class="chips" id="phraseChips"></div>
+      <div class="composeRow">
+        <textarea id="compose" placeholder="輸入要跟客服說的中文…（Enter 送出、Shift+Enter 換行。用 [[ ]] 包起來的內容會強制逐字保留）"></textarea>
+        <div class="composeBtns">
+          <button id="btnPtt">🎤 按住說話</button>
+          <button id="btnSend" class="primary">送出並唸出</button>
+          <button id="btnStopTts">停止朗讀</button>
+        </div>
+      </div>
+      <div id="spellPreview"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span class="pill" id="pillMode">未啟動</span>
+  <span class="pill" id="pillLatency">延遲 –</span>
+  <span class="pill" id="pillEcho">已濾除回音 0</span>
+  <span class="pill" id="pillVoice">語音 –</span>
+  <span class="spacer"></span>
+  <span id="statMsg"></span>
+</footer>
+
+<div id="cover"></div>
+<aside id="settings">
+  <div class="head">⚙ 設定 <span class="spacer"></span><button id="btnCloseSettings">關閉</button></div>
+  <div class="body">
+    <div id="warn">
+      API Key 只存在這台電腦的瀏覽器裡（localStorage），不會上傳到別處。<br>
+      但這個 HTML 檔如果分享給別人，請確認對方會用自己的 Key —— <b>不要把 Key 寫進檔案裡分享出去</b>。<br><br>
+      另外要知道：Chrome 的語音辨識<b>會把麥克風音訊送到 Google 的伺服器</b>處理。通話如果涉及個資或機密，請先評估。
+    </div>
+
+    <div class="field">
+      <label for="apiKey">Anthropic API Key</label>
+      <input type="password" id="apiKey" placeholder="sk-ant-...">
+      <small>到 console.anthropic.com 申請。</small>
+    </div>
+
+    <div class="field">
+      <label for="model">翻譯模型</label>
+      <select id="model">
+        <option value="claude-sonnet-5">Claude Sonnet 5 —— 快又準（預設）</option>
+        <option value="claude-opus-5">Claude Opus 5 —— 翻最好，但比較慢</option>
+        <option value="claude-haiku-4-5">Claude Haiku 4.5 —— 最快最便宜</option>
+      </select>
+      <small>電話中沒人能等六秒，預設用 Sonnet 5。</small>
+    </div>
+
+    <div class="field">
+      <label for="lang">對方語言</label>
+      <select id="lang"></select>
+      <div id="voiceNote"></div>
+    </div>
+
+    <div class="field">
+      <label for="tone">說話語氣</label>
+      <select id="tone">
+        <option value="polite">禮貌、就事論事（預設）</option>
+        <option value="firm">堅定、要求明確處理</option>
+      </select>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <label for="voiceOut">唸外文用的聲音</label>
+      <select id="voiceOut"></select>
+      <small>沒有對應語言的聲音，客服會聽到一串怪腔怪調，必須先裝語音包。</small>
+    </div>
+
+    <div class="field">
+      <label>唸外文的速度 <span id="outRateVal">1.00</span>×</label>
+      <input type="range" id="outRate" min="0.6" max="1.5" step="0.05">
+    </div>
+
+    <div class="field">
+      <label>唸序號、日期的速度 <span id="literalRateVal">0.82</span>×</label>
+      <input type="range" id="literalRate" min="0.5" max="1.2" step="0.02">
+      <small>電話線路會吃掉細節。客服說聽不清楚數字，就把這個調更慢。</small>
+    </div>
+
+    <div class="field">
+      <label for="spellMode">序號的唸法</label>
+      <select id="spellMode">
+        <option value="nato">用拼字字母表（Sierra, November…）（預設）</option>
+        <option value="letters">一個字母一個字母唸</option>
+        <option value="off">不展開，直接唸</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <input type="checkbox" id="repeatLiteral">
+      <label for="repeatLiteral">序號先正常唸一次，再拼一次</label>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="row">
+      <input type="checkbox" id="speakIncoming">
+      <label for="speakIncoming">客服的話也用中文唸出來</label>
+    </div>
+    <small style="color:#6b7684; margin-top:-8px; line-height:1.7">
+      預設關閉。因為 <b>電話那頭也會聽到這段中文</b> —— 瀏覽器沒辦法把中文送到耳機、外文送到喇叭，兩者都走同一個輸出。<br>
+      只有用音源線把電腦和手機直接對接時（見 README），開這個才安全。
+    </small>
+
+    <div class="field">
+      <label for="voiceIn">唸中文用的聲音</label>
+      <select id="voiceIn"></select>
+    </div>
+
+    <div class="field">
+      <label>唸中文的速度 <span id="inRateVal">1.05</span>×</label>
+      <input type="range" id="inRate" min="0.8" max="2" step="0.05">
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <label for="micDuringTts">唸外文的時候，麥克風要？</label>
+      <select id="micDuringTts">
+        <option value="discard">繼續聽，但把聽到的丟掉（預設）</option>
+        <option value="pause">整個暫停（抑制最好，但會切掉客服插話的開頭）</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <input type="checkbox" id="echoTextFilter">
+      <label for="echoTextFilter">再用文字比對擋一層回音</label>
+    </div>
+
+    <div class="field">
+      <label>唸完之後再多濾掉 <span id="echoTailVal">400</span> 毫秒</label>
+      <input type="range" id="echoTailMs" min="0" max="1500" step="50">
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="row">
+      <input type="checkbox" id="preTranslate">
+      <label for="preTranslate">邊打邊先翻（送出時幾乎立刻出聲）</label>
+    </div>
+    <div class="row">
+      <input type="checkbox" id="pttAutoSend">
+      <label for="pttAutoSend">按住說話放開後直接送出</label>
+    </div>
+    <div class="row">
+      <input type="checkbox" id="autoScroll">
+      <label for="autoScroll">自動捲到最新一句</label>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="field">
+      <label>通話紀錄</label>
+      <div class="chips">
+        <button id="btnExport" class="small">匯出成 .txt</button>
+        <button id="btnCopy" class="small">複製全部</button>
+        <button id="btnSummary" class="small">產生通話摘要</button>
+        <button id="btnClearLog" class="small">清空紀錄</button>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<script>
+"use strict";
+
+/* ============================================================
+   設定
+   ------------------------------------------------------------
+   三個獨立的 localStorage key：清掉其中一個不會毀掉另外兩個。
+   ============================================================ */
+const LS_KEY      = "phone-cs-settings-v1";
+const LS_CASE_KEY = "phone-cs-case-v1";
+const LS_LOG_KEY  = "phone-cs-log-v1";
+
+const DEFAULTS = {
+  apiKey: "",
+  model: "claude-sonnet-5",   // 電話要快
+  lang: "en-US",              // 對方語言（BCP-47）
+  tone: "polite",             // polite | firm
+  speakIncoming: false,       // 中文也唸出來（電話那頭也會聽到，預設關）
+  outRate: 1.0,               // 唸外語的速度
+  literalRate: 0.82,          // 唸序號、日期時放慢
+  inRate: 1.05,               // 唸中文的速度
+  spellMode: "nato",          // nato | letters | off
+  repeatLiteral: true,        // 序號先正常唸一次，再拼一次
+  micDuringTts: "discard",    // discard | pause
+  echoTailMs: 400,            // 唸完之後再多濾掉幾毫秒
+  echoTextFilter: true,       // 用文字相似度再擋一層回音
+  preTranslate: true,         // 邊打邊先翻
+  pttAutoSend: false,         // 放開後直接送出
+  voiceOut: "", voiceIn: "",  // 指定的 voiceURI
+  autoScroll: true,
+};
+
+const CASE_DEFAULTS = {
+  serial:"", model:"", purchaseDate:"", platform:"", orderNo:"", problem:"", notes:"",
+};
+
+function readLS(key, defaults){
+  try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(key) || "{}")); }
+  catch { return Object.assign({}, defaults); }
+}
+const S = readLS(LS_KEY, DEFAULTS);
+const C = readLS(LS_CASE_KEY, CASE_DEFAULTS);
+
+function saveSettings(){ try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch {} }
+let caseSaveTimer = null;
+function saveCase(){
+  clearTimeout(caseSaveTimer);
+  caseSaveTimer = setTimeout(() => {
+    try { localStorage.setItem(LS_CASE_KEY, JSON.stringify(C)); } catch {}
+  }, 300);
+}
+
+/* ============================================================
+   語言表
+   ------------------------------------------------------------
+   spell 決定用哪一套拼字字母表與數字唸法；note 是塞進系統提示的
+   語言特有規則（敬語、您/你的稱謂）。
+   ============================================================ */
+const LANGS = {
+  "en-US": { name:"英文（美國）", spell:"en", note:"用有禮貌但直接的說法。" },
+  "en-GB": { name:"英文（英國）", spell:"en", note:"用有禮貌但直接的說法。" },
+  "de-DE": { name:"德文",         spell:"de", note:"一律用 Sie，不要用 du。" },
+  "fr-FR": { name:"法文",         spell:"fr", note:"一律用 vous，不要用 tu。" },
+  "es-ES": { name:"西班牙文",     spell:"es", note:"一律用 usted，不要用 tú。" },
+  "ja-JP": { name:"日文",         spell:"ja", note:"用です・ます的丁寧語，不要用過度謙讓的敬語。" },
+};
+function langName(code){ return LANGS[code]?.name || code; }
+function spellLang(code){ return LANGS[code]?.spell || "en"; }
+
+/* ============================================================
+   DOM
+   ============================================================ */
+const $ = id => document.getElementById(id);
+const el = {
+  dot:$("dot"), langTop:$("langTop"), timer:$("timer"),
+  btnCall:$("btnCall"), btnSettings:$("btnSettings"),
+  blockBar:$("blockBar"), blockMsg:$("blockMsg"),
+
+  casePanel:$("casePanel"), caseBody:$("caseBody"), btnCaseToggle:$("btnCaseToggle"),
+  cSerial:$("cSerial"), cModel:$("cModel"), cDate:$("cDate"), cPlatform:$("cPlatform"),
+  cOrder:$("cOrder"), cProblem:$("cProblem"), cNotes:$("cNotes"),
+  caseChips:$("caseChips"), btnClearCase:$("btnClearCase"),
+
+  logWrap:$("logWrap"), log:$("log"), interim:$("interim"), emptyHint:$("emptyHint"),
+  restoreBar:$("restoreBar"), btnRestoreKeep:$("btnRestoreKeep"),
+  btnRestoreExport:$("btnRestoreExport"), btnRestoreNew:$("btnRestoreNew"),
+
+  phraseChips:$("phraseChips"), compose:$("compose"), spellPreview:$("spellPreview"),
+  btnPtt:$("btnPtt"), btnSend:$("btnSend"), btnStopTts:$("btnStopTts"),
+
+  pillMode:$("pillMode"), pillLatency:$("pillLatency"), pillEcho:$("pillEcho"),
+  pillVoice:$("pillVoice"), statMsg:$("statMsg"),
+
+  cover:$("cover"), settings:$("settings"), btnCloseSettings:$("btnCloseSettings"),
+  apiKey:$("apiKey"), model:$("model"), lang:$("lang"), tone:$("tone"),
+  voiceNote:$("voiceNote"), voiceOut:$("voiceOut"), voiceIn:$("voiceIn"),
+  outRate:$("outRate"), outRateVal:$("outRateVal"),
+  literalRate:$("literalRate"), literalRateVal:$("literalRateVal"),
+  inRate:$("inRate"), inRateVal:$("inRateVal"),
+  spellMode:$("spellMode"), repeatLiteral:$("repeatLiteral"),
+  speakIncoming:$("speakIncoming"),
+  micDuringTts:$("micDuringTts"), echoTextFilter:$("echoTextFilter"),
+  echoTailMs:$("echoTailMs"), echoTailVal:$("echoTailVal"),
+  preTranslate:$("preTranslate"), pttAutoSend:$("pttAutoSend"), autoScroll:$("autoScroll"),
+  btnExport:$("btnExport"), btnCopy:$("btnCopy"), btnSummary:$("btnSummary"), btnClearLog:$("btnClearLog"),
+};
+
+function setStatus(kind, msg){
+  el.dot.className = "dot" + (kind ? " " + kind : "");
+  if (msg !== undefined) el.statMsg.textContent = msg;
+}
+function pad2(n){ return String(n).padStart(2, "0"); }
+function hhmmss(ts){ const d = new Date(ts); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
+
+/* ============================================================
+   案件資訊
+   ------------------------------------------------------------
+   除了給使用者自己看，還有兩個實際用途：
+   1. 當成背景注入「雙向」翻譯，模型才知道這通電話在講什麼。
+   2. 來話方向特別重要：客服把序號唸回來時，外語辨識會產出
+      「es en acht acht vier zwei iks」這種東西，有正確答案在手
+      模型才還原得回 SN-8842X。
+   ============================================================ */
+const CASE_FIELDS = [
+  { key:"serial",       elId:"cSerial",    label:"機器序號",  literal:true  },
+  { key:"model",        elId:"cModel",     label:"型號",      literal:true  },
+  { key:"purchaseDate", elId:"cDate",      label:"購買日期",  literal:true  },
+  { key:"platform",     elId:"cPlatform",  label:"購買平台",  literal:false },
+  { key:"orderNo",      elId:"cOrder",     label:"訂單編號",  literal:true  },
+  { key:"problem",      elId:"cProblem",   label:"問題描述",  literal:false },
+  { key:"notes",        elId:"cNotes",     label:"備註",      literal:false },
+];
+
+/** 從案件資訊 chip 插入的字串，即使 regex 抓不到也要逐字保留 */
+const chipLiterals = new Set();
+
+function bindCase(){
+  for (const f of CASE_FIELDS){
+    const node = el[f.elId];
+    node.value = C[f.key] || "";
+    node.addEventListener("input", () => {
+      C[f.key] = node.value;
+      saveCase();
+      renderCaseChips();
+      updateSpellPreview();
+    });
+  }
+  el.btnClearCase.onclick = () => {
+    if (!confirm("確定要清空案件資訊嗎？")) return;
+    for (const f of CASE_FIELDS){ C[f.key] = ""; el[f.elId].value = ""; }
+    chipLiterals.clear();
+    saveCase(); renderCaseChips(); updateSpellPreview();
+  };
+  el.btnCaseToggle.onclick = () => {
+    const collapsed = el.casePanel.classList.toggle("collapsed");
+    el.btnCaseToggle.textContent = collapsed ? "展開" : "收合";
+  };
+  renderCaseChips();
+}
+
+function renderCaseChips(){
+  el.caseChips.innerHTML = "";
+  let any = false;
+  for (const f of CASE_FIELDS){
+    const v = (C[f.key] || "").trim();
+    if (!v || f.key === "problem" || f.key === "notes") continue;
+    any = true;
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = `${f.label} ${v}`;
+    b.title = v;
+    b.onclick = () => {
+      if (f.literal) chipLiterals.add(v);
+      insertAtCaret(el.compose, v);
+      updateSpellPreview();
+    };
+    el.caseChips.appendChild(b);
+  }
+  if (!any){
+    const s = document.createElement("small");
+    s.style.color = "#6b7684";
+    s.textContent = "上面填了資料之後，這裡會出現一鍵插入的按鈕。";
+    el.caseChips.appendChild(s);
+  }
+}
+
+function insertAtCaret(ta, text){
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? ta.value.length;
+  ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+  const pos = start + text.length;
+  ta.focus();
+  ta.setSelectionRange(pos, pos);
+}
+
+/** 給模型的案件背景區塊；空欄位省略 */
+function buildCaseBlock(){
+  const lines = [];
+  for (const f of CASE_FIELDS){
+    const v = (C[f.key] || "").trim();
+    if (v) lines.push(`- ${f.label}：${v}`);
+  }
+  if (!lines.length) return "";
+  return "【案件背景】（只是給你理解用的，不要翻譯這一段，也不要把裡面的資訊加進輸出）\n" + lines.join("\n") + "\n\n";
+}
+
+/* ============================================================
+   字面保留（序號、日期、訂單編號）
+   ------------------------------------------------------------
+   光靠提示詞要求模型「不要改」不算保證。這裡的作法是：
+   先抓出來 → 明確列給模型 → 翻完再逐字元驗一次 → 沒過就重試。
+   ============================================================ */
+const RE_ESCAPE   = /\[\[([\s\S]*?)\]\]/g;
+const RE_URL      = /https?:\/\/[^\s，。、）)】」]+/g;
+const RE_EMAIL    = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const RE_DATE_YMD = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
+const RE_DATE_DMY = /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/g;
+const RE_CODE     = /[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*/g;
+
+/** 把 [[ ]] 手動標記拿掉，同時回報裡面的字串（強制保留） */
+function stripEscapes(text){
+  const forced = [];
+  const clean = String(text || "").replace(RE_ESCAPE, (_, g) => {
+    const v = g.trim();
+    if (v) forced.push(v);
+    return v;
+  });
+  return { clean, forced };
+}
+
+/** 這一段英數碼值不值得當成「必須逐字保留」？ */
+function looksLikeCode(raw){
+  if (raw.length < 3) return false;
+  const hasAlpha = /[A-Za-z]/.test(raw);
+  const hasDigit = /\d/.test(raw);
+  if (hasAlpha && hasDigit) return true;     // SN8842X、X-200、A1234567
+  if (/\d{5,}/.test(raw)) return true;       // 一長串數字（電話、訂單）
+  return false;
+}
+
+/**
+ * 找出必須逐字保留的字串。
+ * @returns [{ raw, kind, y?, m?, d? }]  kind: date|email|url|code
+ */
+function findLiterals(text, extra){
+  const src = String(text || "");
+  const taken = [];                               // 已被佔用的字元範圍
+  const out = [];
+  const seen = new Set();
+
+  const free = (s, e) => !taken.some(r => s < r[1] && e > r[0]);
+  const take = (s, e, lit) => {
+    if (!free(s, e)) return;
+    taken.push([s, e]);
+    if (seen.has(lit.raw)) return;
+    seen.add(lit.raw);
+    out.push(lit);
+  };
+
+  // 先吃掉使用者手動標記與案件 chip 的字串，優先權最高
+  for (const raw of (extra || [])){
+    if (!raw) continue;
+    let from = 0, i;
+    while ((i = src.indexOf(raw, from)) !== -1){
+      take(i, i + raw.length, { raw, kind: classifyLiteral(raw) });
+      from = i + raw.length;
+    }
+  }
+
+  const scan = (re, make) => {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(src)) !== null){
+      const lit = make(m);
+      if (lit) take(m.index, m.index + m[0].length, lit);
+    }
+  };
+
+  scan(RE_URL,      m => ({ raw:m[0], kind:"url" }));
+  scan(RE_EMAIL,    m => ({ raw:m[0], kind:"email" }));
+  scan(RE_DATE_YMD, m => ({ raw:m[0], kind:"date", y:+m[1], m:+m[2], d:+m[3] }));
+  // DD.MM.YYYY 只在日 > 12 時才敢斷定（不然跟 MM.DD.YYYY 分不出來）
+  scan(RE_DATE_DMY, m => (+m[1] > 12 ? { raw:m[0], kind:"date", y:+m[3], m:+m[2], d:+m[1] } : null));
+  scan(RE_CODE,     m => (looksLikeCode(m[0]) ? { raw:m[0], kind:"code" } : null));
+
+  // 長的排前面，取代時才不會被短的先切走
+  out.sort((a, b) => b.raw.length - a.raw.length);
+  return out;
+}
+
+function classifyLiteral(raw){
+  if (/^https?:\/\//.test(raw)) return "url";
+  if (/^[A-Za-z0-9._%+-]+@/.test(raw)) return "email";
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(raw);
+  if (m) return "date";
+  return "code";
+}
+
+/** 從 chip 或 [[ ]] 來的日期只有字串，這裡補上年月日欄位 */
+function enrichDate(lit){
+  if (lit.kind !== "date" || lit.y) return lit;
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(lit.raw);
+  if (m){ lit.y = +m[1]; lit.m = +m[2]; lit.d = +m[3]; }
+  return lit;
+}
+
+/** 譯文裡沒有原封不動出現的字面 */
+function verifyLiterals(out, literals){
+  const s = String(out || "");
+  return literals.filter(l => !s.includes(l.raw)).map(l => l.raw);
+}
+
+/* ============================================================
+   唸法展開（拼字字母表、數字、日期）
+   ------------------------------------------------------------
+   刻意用本地 JS 而不是交給模型：
+   - 決定性：SN-8842X 每次都要展開成一模一樣的字串。
+   - 顯示與唸法必須不同：紀錄要 SN-8842X，喇叭要拼出來。
+   - 零延遲零成本：這段就在客服等待的關鍵路徑上。
+   - 它本來就只是一張靜態表。
+   ============================================================ */
+const SPELL_TABLES = {
+  en:{A:"Alpha",B:"Bravo",C:"Charlie",D:"Delta",E:"Echo",F:"Foxtrot",G:"Golf",H:"Hotel",
+      I:"India",J:"Juliett",K:"Kilo",L:"Lima",M:"Mike",N:"November",O:"Oscar",P:"Papa",
+      Q:"Quebec",R:"Romeo",S:"Sierra",T:"Tango",U:"Uniform",V:"Victor",W:"Whiskey",
+      X:"X-ray",Y:"Yankee",Z:"Zulu"},
+  // 德國 DIN 5009 常用人名表，客服聽得最習慣
+  de:{A:"Anton",B:"Berta",C:"Cäsar",D:"Dora",E:"Emil",F:"Friedrich",G:"Gustav",H:"Heinrich",
+      I:"Ida",J:"Julius",K:"Kaufmann",L:"Ludwig",M:"Martha",N:"Nordpol",O:"Otto",P:"Paula",
+      Q:"Quelle",R:"Richard",S:"Samuel",T:"Theodor",U:"Ulrich",V:"Viktor",W:"Wilhelm",
+      X:"Xanthippe",Y:"Ypsilon",Z:"Zacharias"},
+  fr:{A:"Anatole",B:"Berthe",C:"Célestin",D:"Désiré",E:"Eugène",F:"François",G:"Gaston",
+      H:"Henri",I:"Irma",J:"Joseph",K:"Kléber",L:"Louis",M:"Marcel",N:"Nicolas",O:"Oscar",
+      P:"Pierre",Q:"Quintal",R:"Raoul",S:"Suzanne",T:"Thérèse",U:"Ursule",V:"Victor",
+      W:"William",X:"Xavier",Y:"Yvonne",Z:"Zoé"},
+  es:{A:"Antonio",B:"Burgos",C:"Carmen",D:"Dolores",E:"Enrique",F:"Francia",G:"Gerona",
+      H:"Historia",I:"Inés",J:"José",K:"Kilo",L:"Lorenzo",M:"Madrid",N:"Navarra",O:"Oviedo",
+      P:"París",Q:"Querido",R:"Ramón",S:"Sábado",T:"Toledo",U:"Ulises",V:"Valencia",
+      W:"Washington",X:"Xiquena",Y:"Yegua",Z:"Zaragoza"},
+  // 日文沒有客服通用的拼字字母表，用字母本身的片假名唸法
+  ja:{A:"エー",B:"ビー",C:"シー",D:"ディー",E:"イー",F:"エフ",G:"ジー",H:"エイチ",I:"アイ",
+      J:"ジェー",K:"ケー",L:"エル",M:"エム",N:"エヌ",O:"オー",P:"ピー",Q:"キュー",R:"アール",
+      S:"エス",T:"ティー",U:"ユー",V:"ブイ",W:"ダブリュー",X:"エックス",Y:"ワイ",Z:"ゼット"},
+};
+
+const DIGIT_WORDS = {
+  en:["zero","one","two","three","four","five","six","seven","eight","nine"],
+  de:["null","eins","zwei","drei","vier","fünf","sechs","sieben","acht","neun"],
+  fr:["zéro","un","deux","trois","quatre","cinq","six","sept","huit","neuf"],
+  es:["cero","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve"],
+  ja:["ゼロ","いち","に","さん","よん","ご","ろく","なな","はち","きゅう"],
+};
+
+const SYMBOL_WORDS = {
+  en:{"-":"dash","/":"slash",".":"dot","_":"underscore","@":"at"," ":"space"},
+  de:{"-":"Bindestrich","/":"Schrägstrich",".":"Punkt","_":"Unterstrich","@":"at"," ":"Leerzeichen"},
+  fr:{"-":"tiret","/":"barre oblique",".":"point","_":"tiret bas","@":"arobase"," ":"espace"},
+  es:{"-":"guion","/":"barra",".":"punto","_":"guion bajo","@":"arroba"," ":"espacio"},
+  ja:{"-":"ハイフン","/":"スラッシュ",".":"ドット","_":"アンダースコア","@":"アット"," ":"スペース"},
+};
+
+const SPELL_LEAD = {
+  en:"Let me spell that.", de:"Ich buchstabiere.",
+  fr:"Je vous épelle.",    es:"Se lo deletreo.",
+  ja:"アルファベットで言います。",
+};
+
+const MONTHS = {
+  en:["January","February","March","April","May","June","July","August","September","October","November","December"],
+  de:["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"],
+  fr:["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"],
+  es:["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"],
+};
+
+/**
+ * 把 SN-8842X 展開成客服抄得下來的唸法。
+ * 數字一律輸出成「單字」—— 留著阿拉伯數字的話，任何 TTS 都會把
+ * 8842 唸成「八千八百四十二」，客服就抄不出序號了。
+ */
+function spellToken(token, sl){
+  const tbl  = SPELL_TABLES[sl] || SPELL_TABLES.en;
+  const dig  = DIGIT_WORDS[sl]  || DIGIT_WORDS.en;
+  const sym  = SYMBOL_WORDS[sl] || SYMBOL_WORDS.en;
+  const say = ch => {
+    if (/[0-9]/.test(ch)) return dig[+ch];
+    if (/[A-Za-z]/.test(ch)){
+      const up = ch.toUpperCase();
+      // nato：用拼字字母表；letters：唸字母本身（日文仍用片假名唸法才聽得懂）
+      if (S.spellMode === "nato") return tbl[up] || up;
+      if (sl === "ja") return SPELL_TABLES.ja[up] || up;
+      return up;
+    }
+    return sym[ch] || ch;
+  };
+
+  // 依「字母串／數字串／符號」切段，符號自己一段 —— 真人在電話上就是這樣斷的：
+  // 「Samuel Nordpol。Bindestrich。acht acht vier zwei。Xanthippe」
+  // 段之間用句號，TTS 會給比較長的停頓，客服才抄得下來。
+  const groups = [];
+  for (const run of String(token).match(/[A-Za-z]+|[0-9]+|[^A-Za-z0-9]/g) || []){
+    const words = [...run].map(say);
+    for (let i = 0; i < words.length; i += 4) groups.push(words.slice(i, i + 4).join(", "));
+  }
+  return groups.join(". ");
+}
+
+/** 日期唸成當地習慣的講法 */
+function speakableDate(y, m, d, sl){
+  const mm = MONTHS[sl] ? MONTHS[sl][Math.max(0, Math.min(11, m - 1))] : null;
+  switch (sl){
+    case "de": return `${d}. ${mm} ${y}`;
+    case "fr": return `${d} ${mm} ${y}`;
+    case "es": return `${d} de ${mm} de ${y}`;
+    case "ja": return `${y}年${m}月${d}日`;
+    default:   return `${mm} ${d}, ${y}`;
+  }
+}
+
+/** 一個字面要唸成哪幾段（序號放慢、引導語正常速度） */
+function literalSegments(lit, sl){
+  const segs = [];
+  if (lit.kind === "date"){
+    enrichDate(lit);
+    if (lit.y) return [{ text: speakableDate(lit.y, lit.m, lit.d, sl) + ". ", rate: S.literalRate }];
+    return [{ text: lit.raw + ". ", rate: S.literalRate }];
+  }
+  if (lit.kind === "url") return [{ text: lit.raw + ". ", rate: S.literalRate }];
+
+  if (S.repeatLiteral) segs.push({ text: lit.raw + ". ", rate: S.literalRate });
+  segs.push({ text: (SPELL_LEAD[sl] || SPELL_LEAD.en) + " ", rate: S.outRate });
+  segs.push({ text: spellToken(lit.raw, sl) + ". ", rate: S.literalRate });
+  return segs;
+}
+
+/**
+ * 把譯文切成 [{text, rate}]。
+ * 一個 SpeechSynthesisUtterance 只有一個 rate，所以要唸出
+ * 「散文正常速、序號放慢」就必須切段，由 TTS 層串起來。
+ */
+function spellOutSegments(foreign, literals, langCode){
+  const text = String(foreign || "");
+  if (!text.trim()) return [];
+  const sl = spellLang(langCode);
+  if (S.spellMode === "off" || !literals.length) return [{ text, rate: S.outRate }];
+
+  const marks = [];
+  for (const lit of literals){
+    const i = text.indexOf(lit.raw);              // 同一個字面只展開第一次出現
+    if (i !== -1) marks.push({ start:i, end:i + lit.raw.length, lit });
+  }
+  marks.sort((a, b) => a.start - b.start);
+
+  const kept = [];
+  let last = -1;
+  for (const m of marks){ if (m.start >= last){ kept.push(m); last = m.end; } }
+  if (!kept.length) return [{ text, rate: S.outRate }];
+
+  const segs = [];
+  let pos = 0;
+  for (const m of kept){
+    if (m.start > pos){
+      const t = text.slice(pos, m.start);
+      if (t.trim()) segs.push({ text:t, rate:S.outRate });
+    }
+    segs.push(...literalSegments(m.lit, sl));
+    pos = m.end;
+  }
+  if (pos < text.length){
+    const t = text.slice(pos);
+    if (t.trim()) segs.push({ text:t, rate:S.outRate });
+  }
+  return segs.length ? segs : [{ text, rate: S.outRate }];
+}
+
+function segmentsToText(segs){ return segs.map(s => s.text).join("").replace(/\s+/g, " ").trim(); }
+
+/** 輸入框下方的即時預覽：不用連網就能驗這段邏輯 */
+function updateSpellPreview(){
+  const { clean, forced } = stripEscapes(el.compose.value);
+  const literals = findLiterals(clean, [...forced, ...chipLiterals]);
+  const spellable = literals.filter(l => l.kind !== "url");
+  if (!spellable.length || S.spellMode === "off"){ el.spellPreview.textContent = ""; return; }
+  const sl = spellLang(S.lang);
+  const parts = spellable.map(l => segmentsToText(literalSegments(l, sl)));
+  el.spellPreview.textContent = "唸法：" + parts.join("　／　");
+}
+
+/* ============================================================
+   翻譯（Claude）
+   ------------------------------------------------------------
+   請求形狀沿用 index.html：同一個端點、同樣四個 header、
+   opus-5 / sonnet-5 才帶 thinking + effort。
+   ============================================================ */
+const SYSTEM_OUT = `你是台灣使用者與外國客服人員之間的即時口譯員。使用者正在打電話向國外廠商的客服申訴產品問題。請把使用者給你的繁體中文句子翻成【{{LANG}}】。這段譯文會被電腦唸出來，透過電話播給客服聽。
+
+規則：
+- 只輸出譯文本身。不要引號、不要前後綴、不要說明、不要註解、不要任何 XML 標籤。
+- 語氣：{{TONE}}{{NOTE}}
+- 這是要被「唸出來」的句子：用短句，不要插入語、不要破折號、不要縮寫、不要俚語，標點要能讓機器唸出停頓。
+- 忠實傳達原意。不要替使用者加上他沒說的承諾、情緒、細節或客套話。
+- 【必須逐字保留】清單裡的字串（序號、型號、訂單編號、日期、網址、Email）必須一字不差地出現在譯文裡：不可翻譯、不可音譯、不可改大小寫、不可增減空格或符號、不可拆開。
+- 不要自己把序號拆成一個一個字母，也不要把日期改寫成文字，系統之後會處理唸法。
+- 【案件背景】只是給你理解用的，不要翻譯它，也不要把裡面的資料塞進譯文。
+- 如果輸入是空的或沒有意義，只輸出：[skip]`;
+
+const SYSTEM_IN = `你是台灣使用者與外國客服人員之間的即時口譯員。使用者正在打電話向國外廠商的客服申訴產品問題。輸入是電話裡客服講的【{{LANG}}】，由語音辨識轉成文字，可能有錯字、漏字或斷句錯誤。請把它翻成台灣人日常講話的繁體中文。
+
+規則：
+- 只輸出譯文本身。不要引號、不要前後綴、不要說明、不要註解、不要任何 XML 標籤。
+- 用口語、好懂的講法。客服術語（保固、維修單、退換貨、運費、案件編號）用台灣人熟悉的說法。
+- 客服唸出來的序號、訂單編號、型號、日期、金額、電話、Email，一定要完整保留在譯文裡，用阿拉伯數字寫出來。
+- 客服如果是一個字母一個字母唸（例如 "Sierra November eight eight four two X-ray"），請還原成原本的字串（SN-8842X），不要照字面翻。
+- 如果客服唸的序號或型號跟【案件背景】裡的資料只差一點點（像是語音辨識的誤差），以案件背景的寫法為準。
+- 辨識文字明顯被切斷時，就照你看得到的部分翻，不要自己補完整句、不要猜他要說什麼。
+- 如果輸入只是雜訊、語助詞或辨識錯誤（例如 "uh"、"hmm"、單獨一個沒有意義的字），只輸出：[skip]`;
+
+const SYSTEM_SUMMARY = `你要幫使用者整理一通打給國外客服的電話。輸入是這通電話的雙語逐字紀錄。請用繁體中文輸出：
+1. 「重點」：客服說了什麼、答應了什麼、給了什麼編號或期限，條列。
+2. 「我要做的事」：使用者接下來要做什麼，條列；沒有就寫「無」。
+3. 「沒講清楚的」：這通電話沒有得到答案、下次要追的問題，條列；沒有就寫「無」。
+只輸出這三段，不要開場白、不要結語、不要任何 XML 標籤。`;
+
+const TONE_TEXT = {
+  polite: "禮貌、清楚、像一個講道理的成年人在打客服電話。不要卑微，也不要過度客套。",
+  firm:   "堅定、就事論事、要求對方給出明確處理方式。可以表達不滿，但不要人身攻擊、不要情緒化。",
+};
+
+/** 最近幾組往返，讓代名詞與「那個」解析得出來 */
+const recentPairs = [];
+function pushPair(role, zh, foreign){
+  recentPairs.push({ role, zh, foreign });
+  while (recentPairs.length > 4) recentPairs.shift();
+}
+function contextBlock(){
+  if (!recentPairs.length) return "";
+  let s = "【前面幾句】（只是給你理解上下文用的，不要翻譯這一段）\n";
+  for (const p of recentPairs){
+    const who = p.role === "agent" ? "客服" : "我";
+    s += `${who}｜${p.foreign}｜${p.zh}\n`;
+  }
+  return s + "\n";
+}
+
+function systemFor(dir){
+  const tpl = dir === "out" ? SYSTEM_OUT : SYSTEM_IN;
+  return tpl
+    .replace("{{LANG}}", langName(S.lang))
+    .replace("{{TONE}}", TONE_TEXT[S.tone] || TONE_TEXT.polite)
+    .replace("{{NOTE}}", LANGS[S.lang]?.note ? " " + LANGS[S.lang].note : "");
+}
+
+function buildOutMessage(zh, literals, fix){
+  let s = buildCaseBlock() + contextBlock();
+  if (literals.length){
+    s += "【必須逐字保留】\n" + literals.map(l => "- " + l.raw).join("\n") + "\n\n";
+  }
+  if (fix && fix.length){
+    s += `上一次的譯文把「${fix.join("」「")}」改掉了，這次一定要原封不動照抄。\n\n`;
+  }
+  return s + "請翻譯這一句：\n" + zh;
+}
+
+function buildInMessage(foreign){
+  return buildCaseBlock() + contextBlock() + "請翻譯這一句客服說的話：\n" + foreign;
+}
+
+async function callClaude({ system, message, signal, maxTokens }){
+  const body = {
+    model: S.model,
+    max_tokens: maxTokens || 400,
+    system,
+    messages: [{ role:"user", content: message }],
+  };
+  if (S.model === "claude-opus-5" || S.model === "claude-sonnet-5"){
+    body.thinking = { type:"disabled" };
+    body.output_config = { effort:"low" };
+  }
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method:"POST", signal,
+    headers:{
+      "content-type":"application/json",
+      "x-api-key": S.apiKey,
+      "anthropic-version":"2023-06-01",
+      "anthropic-dangerous-direct-browser-access":"true",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok){
+    let detail = "";
+    try { detail = (await res.json())?.error?.message || ""; } catch {}
+    throw new Error(`API ${res.status}${detail ? "：" + detail : ""}`);
+  }
+  const data = await res.json();
+  if (data.stop_reason === "refusal") return "";
+  const text = (data.content || [])
+    .filter(b => b.type === "text").map(b => b.text).join("").trim();
+  return cleanTranslation(text);
+}
+
+/** 保險：把可能外洩的內部標籤、前綴、包住整句的引號清掉（沿用 index.html） */
+const QUOTE_PAIRS = [["「","」"],["『","』"],["“","”"],['"','"'],["'","'"],["《","》"]];
+function cleanTranslation(t){
+  let s = String(t || "");
+  s = s.replace(/<(thinking|thought|scratchpad|reasoning|answer)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  s = s.replace(/<\/?[a-zA-Z][^>]*>/g, "");
+  s = s.replace(/^\s*(翻譯|中文|譯文|Translation)\s*[:：]\s*/i, "").trim();
+  for (let i = 0; i < 3; i++){
+    let changed = false;
+    for (const [a,b] of QUOTE_PAIRS){
+      if (s.length > a.length + b.length && s.startsWith(a) && s.endsWith(b)){
+        s = s.slice(a.length, -b.length).trim();
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return s;
+}
+function isSkip(t){ return /^\[?\s*skip\s*\]?$/i.test(String(t || "").trim()); }
+
+/**
+ * 中文 → 外文。翻完逐字元驗一次序號，沒過就自動重試一次。
+ * 提示詞只是「請求」，這個驗證迴圈才是保證。
+ */
+async function translateOut(zh, literals, signal){
+  let foreign = await callClaude({ system: systemFor("out"), message: buildOutMessage(zh, literals), signal });
+  if (!foreign || isSkip(foreign)) return { foreign:"", missing:[] };
+
+  let missing = verifyLiterals(foreign, literals);
+  if (missing.length){
+    const retry = await callClaude({
+      system: systemFor("out"),
+      message: buildOutMessage(zh, literals, missing),
+      signal,
+    });
+    if (retry && !isSkip(retry)){
+      const m2 = verifyLiterals(retry, literals);
+      if (m2.length < missing.length){ foreign = retry; missing = m2; }
+    }
+  }
+  return { foreign, missing };
+}
+
+/** 外文 → 中文 */
+async function translateIn(foreign, signal){
+  const zh = await callClaude({ system: systemFor("in"), message: buildInMessage(foreign), signal });
+  return (!zh || isSkip(zh)) ? "" : zh;
+}
+
+/* ---- 邊打邊先翻：送出時大多能直接命中快取，省掉 1 秒的等待 ---- */
+const preCache = new Map();          // key -> { foreign, missing }
+let preTimer = null, preAbort = null;
+
+function preKey(zh){ return `${S.model}|${S.lang}|${S.tone}|${zh}`; }
+function cachePut(key, val){
+  preCache.set(key, val);
+  while (preCache.size > 40) preCache.delete(preCache.keys().next().value);
+}
+
+function schedulePreTranslate(){
+  clearTimeout(preTimer);
+  if (!S.preTranslate || !S.apiKey) return;
+  preTimer = setTimeout(() => {
+    const { clean, forced } = stripEscapes(el.compose.value);
+    const zh = clean.trim();
+    if (zh.length < 4) return;
+    const key = preKey(zh);
+    if (preCache.has(key)) return;
+    const literals = findLiterals(zh, [...forced, ...chipLiterals]);
+    if (preAbort) preAbort.abort();
+    preAbort = new AbortController();
+    translateOut(zh, literals, preAbort.signal)
+      .then(r => { if (r.foreign) cachePut(key, r); })
+      .catch(() => {});
+  }, 700);
+}
+
+/* ============================================================
+   語音合成（外語／中文、分段語速）
+   ============================================================ */
+class Voices {
+  constructor(){ this.all = []; this.load(); }
+  load(){ this.all = speechSynthesis.getVoices() || []; }
+
+  /** 完全相符 > 同語系 > null */
+  pick(langCode, overrideURI){
+    if (overrideURI){
+      const v = this.all.find(v => v.voiceURI === overrideURI);
+      if (v) return v;
+    }
+    const want = String(langCode).toLowerCase().replace("_", "-");
+    const base = want.split("-")[0];
+    const norm = v => String(v.lang || "").toLowerCase().replace("_", "-");
+    return this.all.find(v => norm(v) === want)
+        || this.all.find(v => norm(v).split("-")[0] === base)
+        || null;
+  }
+
+  listFor(langCode){
+    const base = String(langCode).toLowerCase().split("-")[0];
+    return this.all.filter(v => String(v.lang || "").toLowerCase().replace("_","-").split("-")[0] === base);
+  }
+}
+const voices = new Voices();
+speechSynthesis.onvoiceschanged = () => { voices.load(); renderVoiceSelects(); checkVoiceAvailability(); };
+
+/** 每段一個 utterance —— 一個 utterance 只有一個 rate，分段才唸得出快慢 */
+function speakSegments(segments, langCode, voiceURI){
+  return new Promise(resolve => {
+    const segs = (segments || []).filter(s => s.text && s.text.trim());
+    if (!segs.length) return resolve();
+    const voice = voices.pick(langCode, voiceURI);
+    let i = 0;
+
+    const next = () => {
+      if (i >= segs.length) return resolve();
+      const seg = segs[i++];
+      const u = new SpeechSynthesisUtterance(seg.text);
+      // 一定要設完整的 BCP-47，不然 Chrome 會用英文聲音唸德文，客服完全聽不懂
+      u.lang = langCode;
+      if (voice) u.voice = voice;
+      u.rate = Math.min(2, Math.max(0.5, seg.rate || 1));
+      u.volume = 1;
+
+      let done = false;
+      const finish = () => { if (done) return; done = true; clearTimeout(guard); next(); };
+      // 保險：有些平台 onend 不會觸發（沿用 index.html 的作法）
+      const guard = setTimeout(finish, Math.max(4000, seg.text.length * 420 / u.rate));
+      u.onend = finish;
+      u.onerror = finish;
+      speechSynthesis.speak(u);
+    };
+    next();
+  });
+}
+
+function estimateMs(segments){
+  let ms = 0;
+  for (const s of segments) ms += s.text.length * 420 / Math.max(0.5, s.rate || 1);
+  return Math.max(800, ms);
+}
+
+/** 依序唸，永不丟棄（電話不能跳句） */
+class TtsQueue {
+  constructor(){ this.chain = Promise.resolve(); this.active = 0; }
+  get speaking(){ return this.active > 0; }
+
+  push(segments, langCode, voiceURI, opts){
+    const segs = (segments || []).filter(s => s.text && s.text.trim());
+    if (!segs.length) return this.chain;
+    this.active++;
+    updatePills();
+    this.chain = this.chain.then(async () => {
+      if (opts && opts.guardEcho){
+        gate.beginTts(estimateMs(segs));
+        if (S.micDuringTts === "pause" && listener.want === "agent") listener.setMode("hold");
+      }
+      try { await speakSegments(segs, langCode, voiceURI); }
+      finally {
+        if (opts && opts.guardEcho){
+          gate.endTts();
+          if (S.micDuringTts === "pause" && listener.want === "hold") listener.setMode("agent");
+        }
+        this.active--;
+        updatePills();
+      }
+    });
+    return this.chain;
+  }
+
+  cancel(){
+    try { speechSynthesis.cancel(); } catch {}
+    gate.endTts();
+    if (S.micDuringTts === "pause" && listener.want === "hold") listener.setMode("agent");
+  }
+}
+const ttsQueue = new TtsQueue();
+
+/* ============================================================
+   回音閘門（半雙工）
+   ------------------------------------------------------------
+   預設拓撲是「手機開擴音 + 電腦喇叭 + 電腦麥克風」，全部共用同一個
+   房間，所以麥克風一定會聽到自己唸出去的外文。三層防線：
+   1. 時間閘門，而且比對的是「這句話什麼時候開始被聽到」
+      —— index.html 是在 final 抵達時才比對，所以「唸的時候開始講、
+      解除靜音後才抵達」的句子會漏網。
+   2. 文字相似度：手機喇叭把我們的聲音再廣播回來時，AEC 擋不掉。
+   3. 整個暫停麥克風（選用，抑制最好但會切掉客服插話的開頭）。
+   ============================================================ */
+const gate = {
+  ttsUntil: 0,
+  spoken: [],          // 最近 3 句唸出去的外文
+  filtered: 0,
+  utterStart: 0,       // 目前這一句是什麼時候開始被聽到的
+
+  beginTts(estMs){ this.ttsUntil = Math.max(this.ttsUntil, performance.now() + estMs + S.echoTailMs); },
+  endTts(){ this.ttsUntil = performance.now() + S.echoTailMs; },
+  muted(){ return performance.now() < this.ttsUntil; },
+  remember(text){
+    if (!text) return;
+    this.spoken.push(text);
+    while (this.spoken.length > 3) this.spoken.shift();
+  },
+  drop(){ this.filtered++; updatePills(); },
+};
+
+function normWords(s){
+  return String(s).toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/).filter(Boolean);
+}
+
+/** Dice 係數。門檻放在 0.6：辨識自己的 TTS 是有損的，抓太嚴會漏 */
+function looksLikeEcho(text){
+  const a = new Set(normWords(text));
+  if (!a.size) return false;
+  for (const prev of gate.spoken){
+    const b = new Set(normWords(prev));
+    if (!b.size) continue;
+    let inter = 0;
+    for (const w of a) if (b.has(w)) inter++;
+    if ((2 * inter) / (a.size + b.size) >= 0.6) return true;
+  }
+  return false;
+}
+
+/* ============================================================
+   語音辨識（雙語切換狀態機）
+   ------------------------------------------------------------
+   SpeechRecognition 只有一個 lang：常駐辨識器聽客服的外語，
+   「按住說話」要臨時換成 zh-TW。難點在於
+   - index.html 的 onend 會無條件重啟，跟切換打架；
+   - Chrome 不允許在舊辨識器還在釋放麥克風時 start() 新的。
+   作法：想要的狀態 / 實際的狀態分開，加一個世代編號讓舊實例的
+   callback 全部失效，而且新實例只在舊的 onend（或看門狗）之後才生。
+   ============================================================ */
+class Listener {
+  constructor(){
+    this.want = "idle";      // idle | agent | mine | hold
+    this.mode = "idle";      // 實際上線的是哪個（onstart 才更新）
+    this.gen = 0;
+    this.rec = null;
+    this.dying = null;
+    this.watch = null;
+    this.backoff = null;
+    this.restarts = [];
+  }
+
+  langOf(mode){ return mode === "mine" ? "zh-TW" : S.lang; }
+  listening(mode){ return mode === "agent" || mode === "mine"; }
+
+  setMode(want){
+    this.want = want;
+    if (this.rec && this.rec._mode !== want) this._retire();
+    else this.reconcile();
+  }
+
+  reconcile(){
+    if (this.dying || this.backoff) return;          // 等舊的收乾淨／等退避結束
+    if (!this.listening(this.want)){ if (this.rec) this._retire(); return; }
+    if (this.rec && this.rec._mode === this.want) return;
+    if (this.rec){ this._retire(); return; }
+    this._spawn(this.want);
+  }
+
+  _retire(){
+    const old = this.rec;
+    if (!old) return;
+    this.gen++;                                      // 舊實例的 callback 從此作廢
+    this.rec = null;
+    this.mode = "idle";
+    this.dying = old;
+    onListenerState();
+    try { old.abort(); } catch {}
+    clearTimeout(this.watch);
+    // 看門狗：onend 沒來也要繼續往下走
+    this.watch = setTimeout(() => {
+      if (this.dying === old){ this.dying = null; this.reconcile(); }
+    }, 500);
+  }
+
+  _spawn(mode){
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec._gen = this.gen;
+    rec._mode = mode;
+    rec.lang = this.langOf(mode);
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    const live = () => rec._gen === this.gen && this.rec === rec;
+
+    rec.onstart = () => { if (!live()) return; this.mode = mode; onListenerState(); };
+    rec.onresult = ev => {
+      if (!live()) return;
+      if (mode === "mine") handleMineResult(ev); else handleAgentResult(ev);
+    };
+    rec.onerror = ev => { if (!live()) return; handleRecError(ev); };
+    rec.onend = () => {
+      if (this.dying === rec){
+        this.dying = null;
+        clearTimeout(this.watch);
+        this.reconcile();
+        return;
+      }
+      if (!live()) return;
+      this.rec = null;
+      this.mode = "idle";
+      onListenerState();
+      this._noteRestart();
+      this.reconcile();
+    };
+
+    this.rec = rec;
+    try { rec.start(); }
+    catch { setTimeout(() => { if (this.rec === rec){ try { rec.start(); } catch {} } }, 250); }
+  }
+
+  /** Chrome 每分鐘、或靜默幾秒就會自己斷線。斷太兇要退避，不然會打成迴圈 */
+  _noteRestart(){
+    const now = performance.now();
+    this.restarts.push(now);
+    while (this.restarts.length && now - this.restarts[0] > 5000) this.restarts.shift();
+    if (this.restarts.length > 6){
+      this.restarts.length = 0;
+      setStatus("warn","語音辨識一直斷線，先等一下");
+      this.backoff = setTimeout(() => { this.backoff = null; this.reconcile(); }, 400);
+    }
+  }
+
+  stopAll(){
+    this.want = "idle";
+    clearTimeout(this.watch);
+    clearTimeout(this.backoff);
+    this.backoff = null;
+    this._retire();
+    this.dying = null;
+  }
+}
+const listener = new Listener();
+
+function handleRecError(ev){
+  if (ev.error === "no-speech" || ev.error === "aborted") return;
+  if (ev.error === "not-allowed" || ev.error === "service-not-allowed"){
+    setStatus("err","麥克風權限被拒絕");
+    endCall();
+    alert("瀏覽器拿不到麥克風權限。\n請點網址列左邊的鎖頭圖示，把麥克風改成「允許」，再重新開始通話。");
+    return;
+  }
+  if (ev.error === "network"){ setStatus("warn","網路不通，語音辨識停了"); return; }
+  setStatus("warn","辨識錯誤：" + ev.error);
+}
+
+/* ============================================================
+   通話紀錄
+   ------------------------------------------------------------
+   順序在「句子開始」時就固定：add() 先插一個佔位節點，
+   翻譯回來再 update() 填。並行翻譯永遠打不亂順序，也不丟句。
+   ============================================================ */
+class CallLog {
+  constructor(){
+    this.entries = [];
+    this.nodes = new Map();
+    this.nextId = 1;
+    this.saveTimer = null;
+  }
+
+  add(role, zh, foreign, status){
+    const e = {
+      id: this.nextId++, role, t: Date.now(),
+      zh: zh || "", foreign: foreign || "",
+      spoken: "", status: status || "translating",
+      literalWarn: null, source: null,
+    };
+    this.entries.push(e);
+    el.emptyHint.style.display = "none";
+    this.mount(e);
+    this.save();
+    return e.id;
+  }
+
+  get(id){ return this.entries.find(e => e.id === id); }
+
+  update(id, patch){
+    const e = this.get(id);
+    if (!e) return;
+    Object.assign(e, patch);
+    this.mount(e);
+    this.save();
+  }
+
+  mount(e){
+    const atBottom = el.logWrap.scrollHeight - el.logWrap.scrollTop - el.logWrap.clientHeight < 80;
+    const node = this.render(e);
+    const old = this.nodes.get(e.id);
+    if (old) old.replaceWith(node);
+    else el.log.appendChild(node);
+    this.nodes.set(e.id, node);
+    if (S.autoScroll && atBottom) el.logWrap.scrollTop = el.logWrap.scrollHeight;
+  }
+
+  render(e){
+    const wrap = document.createElement("div");
+    wrap.className = "entry " + e.role + (e.status === "translating" ? " pendingTr" : "")
+                   + (e.status === "error" ? " err" : "");
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = e.role === "agent" ? "客服" : "我";
+    const time = document.createElement("span");
+    time.textContent = hhmmss(e.t);
+    if (e.role === "me") meta.append(time, badge); else meta.append(badge, time);
+    if (e.literalWarn){
+      const f = document.createElement("span");
+      f.className = "flag";
+      f.textContent = "序號可能被改寫：" + e.literalWarn;
+      meta.appendChild(f);
+    }
+    wrap.appendChild(meta);
+
+    const zh = document.createElement("div");
+    zh.className = "zh";
+    zh.textContent = e.status === "translating" ? (e.zh || "翻譯中…")
+                   : e.status === "error"       ? (e.zh || "翻譯失敗")
+                   : e.zh;
+    wrap.appendChild(zh);
+
+    if (e.foreign){
+      const f = document.createElement("div");
+      f.className = "foreign";
+      f.textContent = e.foreign;
+      wrap.appendChild(f);
+    }
+    if (e.spoken && e.spoken !== e.foreign){
+      const s = document.createElement("div");
+      s.className = "spoken";
+      s.textContent = "唸法：" + e.spoken;
+      wrap.appendChild(s);
+    }
+
+    const tools = document.createElement("div");
+    tools.className = "tools";
+    if (e.role === "me" && e.status === "ready" && e.foreign){
+      tools.appendChild(mkBtn("重播", () => replayEntry(e, 1)));
+      tools.appendChild(mkBtn("放慢重播", () => replayEntry(e, 0.8)));
+    }
+    if (e.status === "error"){
+      if (e.source) tools.appendChild(mkBtn("重試", () => sendCompose(e.source)));
+      if (e.source) tools.appendChild(mkBtn("複製回輸入框", () => {
+        el.compose.value = e.source; el.compose.focus(); updateSpellPreview();
+      }));
+    }
+    if (tools.children.length) wrap.appendChild(tools);
+    return wrap;
+  }
+
+  toText(){
+    const head = [
+      `客服通話紀錄`,
+      `日期：${new Date().toLocaleString("zh-TW")}`,
+      `對方語言：${langName(S.lang)}`,
+      "",
+      "【案件資訊】",
+      ...CASE_FIELDS.map(f => `${f.label}：${(C[f.key] || "").trim() || "（未填）"}`),
+      "",
+      "【對話】",
+    ];
+    const body = this.entries
+      .filter(e => e.zh || e.foreign)
+      .map(e => {
+        const who = e.role === "agent" ? "客服" : "我";
+        const lines = [`[${hhmmss(e.t)}] ${who}`];
+        if (e.zh) lines.push(`  中： ${e.zh}`);
+        if (e.foreign) lines.push(`  原： ${e.foreign}`);
+        if (e.literalWarn) lines.push(`  ⚠ 序號可能被改寫：${e.literalWarn}`);
+        return lines.join("\n");
+      });
+    return head.concat(body).join("\n") + "\n";
+  }
+
+  save(){
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      try { localStorage.setItem(LS_LOG_KEY, JSON.stringify({ entries: this.entries, nextId: this.nextId })); }
+      catch {}
+    }, 1000);
+  }
+
+  restore(){
+    let data = null;
+    try { data = JSON.parse(localStorage.getItem(LS_LOG_KEY) || "null"); } catch {}
+    if (!data || !Array.isArray(data.entries) || !data.entries.length) return false;
+    this.entries = data.entries;
+    this.nextId = data.nextId || (this.entries.length + 1);
+    for (const e of this.entries){
+      if (e.status === "translating") e.status = "error";   // 上次沒翻完的不可能再回來
+      this.mount(e);
+    }
+    el.emptyHint.style.display = "none";
+    el.logWrap.scrollTop = el.logWrap.scrollHeight;
+    return true;
+  }
+
+  clear(){
+    this.entries = [];
+    this.nodes.clear();
+    this.nextId = 1;
+    el.log.innerHTML = "";
+    el.emptyHint.style.display = "";
+    try { localStorage.removeItem(LS_LOG_KEY); } catch {}
+  }
+}
+const log = new CallLog();
+
+function mkBtn(label, fn){
+  const b = document.createElement("button");
+  b.className = "small";
+  b.textContent = label;
+  b.onclick = fn;
+  return b;
+}
+
+function replayEntry(e, mul){
+  const literals = findLiterals(e.foreign, [...chipLiterals]);
+  let segs = spellOutSegments(e.foreign, literals, S.lang);
+  if (mul !== 1) segs = segs.map(s => ({ text:s.text, rate:s.rate * mul }));
+  gate.remember(e.foreign);
+  ttsQueue.push(segs, S.lang, S.voiceOut, { guardEcho:true });
+}
+
+function exportLog(){
+  const blob = new Blob([log.toText()], { type:"text/plain;charset=utf-8" });
+  const d = new Date();
+  const name = `客服通話紀錄-${d.getFullYear()}${pad2(d.getMonth()+1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.txt`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function copyLog(){
+  const text = log.toText();
+  try { await navigator.clipboard.writeText(text); setStatus(null,"通話紀錄已複製"); return; }
+  catch {}
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); setStatus(null,"通話紀錄已複製"); }
+  catch { setStatus("warn","複製失敗，請改用匯出"); }
+  ta.remove();
+}
+
+async function makeSummary(){
+  if (!S.apiKey){ openSettings(); setStatus("err","請先填 API Key"); return; }
+  if (!log.entries.length){ setStatus("warn","還沒有通話紀錄"); return; }
+  setStatus("busy","整理通話摘要中…");
+  try {
+    const text = await callClaude({ system: SYSTEM_SUMMARY, message: log.toText(), maxTokens: 1200 });
+    if (!text){ setStatus("warn","摘要產生失敗"); return; }
+    const id = log.add("me", "", "", "ready");
+    log.update(id, { zh: "【通話摘要】\n" + text, status:"ready" });
+    setStatus(null,"摘要已加到紀錄最後面");
+  } catch (err){
+    setStatus("err", String(err.message || err));
+  }
+}
+
+/* ============================================================
+   主流程：客服 → 我（外語轉中文）
+   ============================================================ */
+function handleAgentResult(ev){
+  let interim = "";
+  for (let i = ev.resultIndex; i < ev.results.length; i++){
+    const r = ev.results[i];
+    const text = (r[0]?.transcript || "").trim();
+    if (!text) continue;
+    if (r.isFinal){
+      const startedAt = gate.utterStart || performance.now();
+      gate.utterStart = 0;
+      handleAgentFinal(text, startedAt);
+    } else {
+      if (!gate.utterStart) gate.utterStart = performance.now();
+      interim = text;
+    }
+  }
+  el.interim.textContent = interim ? "… " + interim : "";
+}
+
+function handleAgentFinal(text, startedAt){
+  // 第 1 層：這句話「開始」的時候我們正在唸東西 → 幾乎一定是聽到自己
+  if (gate.muted() || startedAt < gate.ttsUntil){ gate.drop(); return; }
+  // 第 2 層：跟剛剛唸出去的內容太像 → 是從手機喇叭繞回來的
+  if (S.echoTextFilter && looksLikeEcho(text)){ gate.drop(); return; }
+  if (normWords(text).join("").length < 2) return;
+
+  const id = log.add("agent", "", text);
+  const t0 = performance.now();
+
+  translateIn(text)
+    .then(zh => {
+      noteLatency(performance.now() - t0);
+      if (!zh){ log.update(id, { zh:"（聽不出內容）", status:"ready" }); return; }
+      log.update(id, { zh, status:"ready" });
+      pushPair("agent", zh, text);
+      if (S.speakIncoming){
+        // 注意：這段中文也會從喇叭進到電話裡，所以預設是關的
+        ttsQueue.push([{ text: zh, rate: S.inRate }], "zh-TW", S.voiceIn, { guardEcho:true });
+      }
+    })
+    .catch(err => {
+      log.update(id, { zh:"翻譯失敗：" + (err.message || err), status:"error" });
+      setStatus("warn", String(err.message || err));
+    });
+}
+
+/* ============================================================
+   主流程：我 → 客服（中文轉外語）
+   ============================================================ */
+async function sendCompose(raw){
+  const source = (raw !== undefined ? raw : el.compose.value).trim();
+  if (!source) return;
+  if (!S.apiKey){ openSettings(); setStatus("err","請先填 API Key"); return; }
+  if (!voices.pick(S.lang, S.voiceOut)){
+    setStatus("err", `系統沒有裝${langName(S.lang)}語音，唸出去客服聽不懂`);
+    openSettings();
+    return;
+  }
+
+  const { clean, forced } = stripEscapes(source);
+  const zh = clean.trim();
+  if (!zh) return;
+  const literals = findLiterals(zh, [...forced, ...chipLiterals]);
+
+  if (raw === undefined){ el.compose.value = ""; updateSpellPreview(); }
+
+  const id = log.add("me", zh, "");
+  log.update(id, { source });
+  const t0 = performance.now();
+
+  try {
+    const key = preKey(zh);
+    const cached = preCache.get(key);
+    const { foreign, missing } = cached || await translateOut(zh, literals, null);
+    noteLatency(performance.now() - t0);
+
+    if (!foreign){
+      log.update(id, { zh, status:"error", source });
+      setStatus("warn","翻譯沒有結果，請換個講法");
+      return;
+    }
+
+    const segs = spellOutSegments(foreign, literals, S.lang);
+    const spoken = segmentsToText(segs);
+    log.update(id, {
+      zh, foreign, spoken, status:"ready", source,
+      literalWarn: missing.length ? missing.join("、") : null,
+    });
+    pushPair("me", zh, foreign);
+    gate.remember(foreign);
+    ttsQueue.push(segs, S.lang, S.voiceOut, { guardEcho:true });
+  } catch (err){
+    log.update(id, { zh, status:"error", source });
+    setStatus("err", String(err.message || err));
+  }
+}
+
+/* ---- 按住說話：臨時把辨識器換成 zh-TW ---- */
+let pttActive = false;
+let mineBuffer = "";
+
+function pttDown(){
+  if (pttActive) return;
+  if (!callActive){ setStatus("warn","請先按「開始通話」"); return; }
+  pttActive = true;
+  mineBuffer = "";
+  ttsQueue.cancel();                      // 使用者要插話，先停掉正在唸的
+  listener.setMode("mine");
+  el.btnPtt.classList.add("arming");
+  el.btnPtt.textContent = "準備中…";
+}
+
+function pttUp(){
+  if (!pttActive) return;
+  pttActive = false;
+  el.btnPtt.classList.remove("armed","arming");
+  el.btnPtt.textContent = "🎤 按住說話";
+  listener.setMode(callActive ? "agent" : "idle");
+  el.interim.textContent = "";
+  const text = mineBuffer.trim();
+  mineBuffer = "";
+  if (!text) return;
+  if (S.pttAutoSend) sendCompose(text);
+  else {
+    insertAtCaret(el.compose, (el.compose.value && !/\s$/.test(el.compose.value) ? " " : "") + text);
+    updateSpellPreview();
+    schedulePreTranslate();
+  }
+}
+
+function handleMineResult(ev){
+  let interim = "";
+  for (let i = ev.resultIndex; i < ev.results.length; i++){
+    const r = ev.results[i];
+    const text = (r[0]?.transcript || "").trim();
+    if (!text) continue;
+    if (r.isFinal) mineBuffer += (mineBuffer ? " " : "") + text;
+    else interim = text;
+  }
+  el.interim.textContent = (mineBuffer + (interim ? " " + interim : "")).trim();
+}
+
+/* ============================================================
+   常用句與開場白
+   ------------------------------------------------------------
+   開始通話時就先翻好丟進快取，點下去幾乎立刻出聲。
+   ============================================================ */
+const PHRASES = [
+  { label:"開場白",   zh:"不好意思，我這邊是用即時翻譯軟體跟你溝通，我的回應會慢幾秒，請見諒。" },
+  { label:"請稍等",   zh:"請稍等一下。" },
+  { label:"說慢一點", zh:"可以請你說慢一點嗎？" },
+  { label:"再說一次", zh:"不好意思，可以再說一次嗎？" },
+  { label:"重唸序號", zh:"我把序號再唸一次。" },
+  { label:"案件編號", zh:"請問這個案件的編號是多少？" },
+  { label:"寄確認信", zh:"可以請你寄一封確認信到我的 Email 嗎？" },
+];
+
+function renderPhraseChips(){
+  el.phraseChips.innerHTML = "";
+  for (const p of PHRASES){
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = p.label;
+    b.title = p.zh;
+    b.onclick = () => sendCompose(p.zh);
+    el.phraseChips.appendChild(b);
+  }
+}
+
+/** 背景預翻常用句，不擋任何事，失敗也無所謂 */
+function warmPhrases(){
+  if (!S.apiKey) return;
+  for (const p of PHRASES){
+    const key = preKey(p.zh);
+    if (preCache.has(key)) continue;
+    const literals = findLiterals(p.zh, []);
+    translateOut(p.zh, literals, null)
+      .then(r => { if (r.foreign) cachePut(key, r); })
+      .catch(() => {});
+  }
+}
+
+/* ============================================================
+   通話狀態、狀態列
+   ============================================================ */
+let callActive = false;
+let callStart = 0;
+let timerId = null;
+let latencySamples = [];
+
+function noteLatency(ms){
+  latencySamples.push(ms);
+  if (latencySamples.length > 10) latencySamples.shift();
+  const avg = latencySamples.reduce((a,b) => a+b, 0) / latencySamples.length;
+  el.pillLatency.textContent = "延遲 " + (avg/1000).toFixed(1) + " 秒";
+}
+
+function updatePills(){
+  el.pillEcho.textContent = "已濾除回音 " + gate.filtered;
+  const v = voices.pick(S.lang, S.voiceOut);
+  el.pillVoice.textContent = "語音 " + (v ? v.name : "沒有" + langName(S.lang));
+  let mode;
+  if (!callActive) mode = "未啟動";
+  else if (ttsQueue.speaking) mode = "朗讀中";
+  else if (listener.mode === "mine") mode = "我在說話 zh-TW";
+  else if (listener.mode === "agent") mode = "聆聽 " + S.lang;
+  else mode = "準備中";
+  el.pillMode.textContent = mode;
+}
+
+function onListenerState(){
+  updatePills();
+  if (pttActive && listener.mode === "mine"){
+    el.btnPtt.classList.remove("arming");
+    el.btnPtt.classList.add("armed");
+    el.btnPtt.textContent = "● 請說";
+  }
+}
+
+function tickTimer(){
+  const s = Math.floor((Date.now() - callStart) / 1000);
+  el.timer.textContent = `${pad2(Math.floor(s/60))}:${pad2(s%60)}`;
+}
+
+function startCall(){
+  if (!S.apiKey){ openSettings(); setStatus("err","請先填 API Key"); return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR){
+    setStatus("err","這個瀏覽器不支援語音辨識，請用 Chrome 或 Edge");
+    alert("這個瀏覽器不支援 Web Speech API。\n請改用桌機版的 Chrome 或 Edge。");
+    return;
+  }
+  if (!voices.pick(S.lang, S.voiceOut)){
+    checkVoiceAvailability();
+    openSettings();
+    return;
+  }
+
+  callActive = true;
+  callStart = Date.now();
+  gate.filtered = 0;
+  latencySamples = [];
+  recentPairs.length = 0;
+  el.emptyHint.style.display = "none";
+  el.btnCall.textContent = "■ 結束通話";
+  el.btnCall.classList.add("stop");
+  clearInterval(timerId);
+  timerId = setInterval(tickTimer, 1000);
+  tickTimer();
+  listener.setMode("agent");
+  setStatus("on","聆聽中");
+  updatePills();
+  warmPhrases();
+}
+
+function endCall(){
+  callActive = false;
+  pttActive = false;
+  listener.stopAll();
+  ttsQueue.cancel();
+  clearInterval(timerId);
+  el.btnCall.textContent = "▶ 開始通話";
+  el.btnCall.classList.remove("stop");
+  el.btnPtt.classList.remove("armed","arming");
+  el.btnPtt.textContent = "🎤 按住說話";
+  el.interim.textContent = "";
+  setStatus(null,"已結束");
+  updatePills();
+}
+
+/* ============================================================
+   設定面板
+   ============================================================ */
+function openSettings(){ el.settings.classList.add("show"); el.cover.classList.add("show"); }
+function closeSettings(){ el.settings.classList.remove("show"); el.cover.classList.remove("show"); }
+
+function fillLangSelects(){
+  for (const sel of [el.lang, el.langTop]){
+    sel.innerHTML = "";
+    for (const [code, info] of Object.entries(LANGS)){
+      const o = document.createElement("option");
+      o.value = code;
+      o.textContent = info.name;
+      sel.appendChild(o);
+    }
+    sel.value = S.lang;
+  }
+}
+
+function renderVoiceSelects(){
+  const fill = (sel, langCode, current) => {
+    sel.innerHTML = "";
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "自動";
+    sel.appendChild(auto);
+    const list = voices.listFor(langCode);
+    for (const v of list){
+      const o = document.createElement("option");
+      o.value = v.voiceURI;
+      o.textContent = `${v.name} (${v.lang})`;
+      sel.appendChild(o);
+    }
+    if (!list.length){
+      auto.textContent = `（系統沒有${langCode} 的語音）`;
+      sel.disabled = true;
+    } else {
+      sel.disabled = false;
+    }
+    sel.value = current || "";
+  };
+  fill(el.voiceOut, S.lang, S.voiceOut);
+  fill(el.voiceIn, "zh-TW", S.voiceIn);
+}
+
+/**
+ * 沒有對應語言的語音 = 這個 app 對這個語言完全不能用，
+ * 必須在撥號之前就攔下來，不要讓使用者打完電話才發現。
+ */
+function checkVoiceAvailability(){
+  const v = voices.pick(S.lang, S.voiceOut);
+  const ok = !!v;
+  el.btnCall.disabled = !ok && !callActive;
+  el.blockBar.classList.toggle("show", !ok);
+  if (!ok){
+    const msg = `系統沒有安裝${langName(S.lang)}的語音，唸出去客服只會聽到怪腔怪調。`
+      + `Windows：設定 → 時間與語言 → 語音 → 新增語音。`
+      + `macOS：系統設定 → 輔助使用 → 朗讀內容 → 系統聲音 → 管理聲音。裝完請重開瀏覽器。`;
+    el.blockMsg.textContent = msg;
+    el.voiceNote.className = "bad";
+    el.voiceNote.textContent = msg;
+  } else {
+    el.voiceNote.className = "good";
+    el.voiceNote.textContent = `會用「${v.name}」唸${langName(S.lang)}。`;
+  }
+  updatePills();
+}
+
+function bindSettings(){
+  // 文字與下拉
+  el.apiKey.value = S.apiKey;
+  el.model.value = S.model;
+  el.tone.value = S.tone;
+  el.spellMode.value = S.spellMode;
+  el.micDuringTts.value = S.micDuringTts;
+
+  el.apiKey.oninput = e => { S.apiKey = e.target.value.trim(); saveSettings(); };
+  el.model.onchange = e => { S.model = e.target.value; preCache.clear(); saveSettings(); };
+  el.tone.onchange = e => { S.tone = e.target.value; preCache.clear(); saveSettings(); };
+  el.spellMode.onchange = e => { S.spellMode = e.target.value; saveSettings(); updateSpellPreview(); };
+  el.micDuringTts.onchange = e => { S.micDuringTts = e.target.value; saveSettings(); };
+
+  const onLang = code => {
+    S.lang = code;
+    preCache.clear();
+    saveSettings();
+    el.lang.value = code;
+    el.langTop.value = code;
+    renderVoiceSelects();
+    checkVoiceAvailability();
+    updateSpellPreview();
+    if (callActive) listener.setMode("agent");   // 換語言要重開辨識器
+  };
+  el.lang.onchange = e => onLang(e.target.value);
+  el.langTop.onchange = e => onLang(e.target.value);
+
+  el.voiceOut.onchange = e => { S.voiceOut = e.target.value; saveSettings(); checkVoiceAvailability(); };
+  el.voiceIn.onchange = e => { S.voiceIn = e.target.value; saveSettings(); };
+
+  // 滑桿
+  const slider = (node, valNode, key, fmt) => {
+    node.value = S[key];
+    valNode.textContent = fmt(S[key]);
+    node.oninput = e => { S[key] = +e.target.value; valNode.textContent = fmt(S[key]); saveSettings(); };
+  };
+  slider(el.outRate, el.outRateVal, "outRate", v => (+v).toFixed(2));
+  slider(el.literalRate, el.literalRateVal, "literalRate", v => (+v).toFixed(2));
+  slider(el.inRate, el.inRateVal, "inRate", v => (+v).toFixed(2));
+  slider(el.echoTailMs, el.echoTailVal, "echoTailMs", v => String(v));
+
+  // 勾選
+  const check = (node, key, after) => {
+    node.checked = !!S[key];
+    node.onchange = e => { S[key] = e.target.checked; saveSettings(); if (after) after(); };
+  };
+  check(el.repeatLiteral, "repeatLiteral", updateSpellPreview);
+  check(el.speakIncoming, "speakIncoming");
+  check(el.echoTextFilter, "echoTextFilter");
+  check(el.preTranslate, "preTranslate");
+  check(el.pttAutoSend, "pttAutoSend");
+  check(el.autoScroll, "autoScroll");
+
+  el.btnExport.onclick = exportLog;
+  el.btnCopy.onclick = copyLog;
+  el.btnSummary.onclick = makeSummary;
+  el.btnClearLog.onclick = () => { if (confirm("確定要清空通話紀錄嗎？")) log.clear(); };
+}
+
+/* ============================================================
+   啟動
+   ============================================================ */
+fillLangSelects();
+bindSettings();
+bindCase();
+renderPhraseChips();
+renderVoiceSelects();
+checkVoiceAvailability();
+updatePills();
+
+el.btnCall.onclick = () => callActive ? endCall() : startCall();
+el.btnSettings.onclick = openSettings;
+el.btnCloseSettings.onclick = closeSettings;
+el.cover.onclick = closeSettings;
+
+el.btnSend.onclick = () => sendCompose();
+el.btnStopTts.onclick = () => ttsQueue.cancel();
+
+el.compose.addEventListener("input", () => { updateSpellPreview(); schedulePreTranslate(); });
+el.compose.addEventListener("keydown", ev => {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing){
+    ev.preventDefault();
+    sendCompose();
+  }
+});
+
+// 按住說話：滑鼠／觸控／空白鍵
+el.btnPtt.addEventListener("pointerdown", ev => { ev.preventDefault(); pttDown(); });
+for (const evt of ["pointerup","pointercancel","pointerleave"]) el.btnPtt.addEventListener(evt, pttUp);
+window.addEventListener("blur", pttUp);
+window.addEventListener("keydown", ev => {
+  if (ev.code !== "Space" || ev.repeat) return;
+  const t = ev.target;
+  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable)) return;
+  ev.preventDefault();
+  pttDown();
+});
+window.addEventListener("keyup", ev => { if (ev.code === "Space") pttUp(); });
+
+// 上一次的通話紀錄
+if (log.restore()){
+  el.restoreBar.classList.add("show");
+  el.btnRestoreKeep.onclick = () => el.restoreBar.classList.remove("show");
+  el.btnRestoreExport.onclick = exportLog;
+  el.btnRestoreNew.onclick = () => { log.clear(); el.restoreBar.classList.remove("show"); };
+}
+
+window.addEventListener("beforeunload", () => { if (callActive) endCall(); });
+if (!S.apiKey) setStatus(null, "請先到設定填入 API Key");
+</script>
+</body>
+</html>
